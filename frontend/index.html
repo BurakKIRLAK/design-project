@@ -190,6 +190,7 @@
           <div id="map-empty-state" class="map-empty-state" hidden>
             <p id="map-empty-text"></p>
           </div>
+          <div id="map-hud-chip" class="map-hud-chip" hidden></div>
           <div id="map-saving-pill" class="map-saving-pill" hidden>Saving...</div>
 
           <div class="thumb-bar" role="toolbar" aria-label="Floor Controls">
@@ -227,12 +228,66 @@
               <span>Shelf</span>
             </button>
 
+            <button
+              id="btn-snap-toggle"
+              type="button"
+              class="btn btn-secondary is-snap-on"
+              aria-pressed="true"
+              title="Toggle grid snapping"
+            >
+              <svg
+                class="ui-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 3h18v18H3z"></path>
+                <path d="M3 9h18"></path>
+                <path d="M3 15h18"></path>
+                <path d="M9 3v18"></path>
+                <path d="M15 3v18"></path>
+              </svg>
+              <span id="snap-toggle-label">Snap</span>
+            </button>
+
+            <button
+              id="btn-undo-layout"
+              type="button"
+              class="btn btn-secondary"
+              title="Undo last shelf move (Ctrl+Z)"
+              disabled
+            >
+              <svg
+                class="ui-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 7v6h6"></path>
+                <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
+              </svg>
+              <span class="btn-label-desktop">Undo</span>
+            </button>
+
             <div class="zoom-controls">
               <button id="btn-zoom-out" type="button" class="btn btn-icon" aria-label="Zoom out">
                 &minus;
               </button>
-              <button id="btn-zoom-reset" type="button" class="btn btn-secondary">
-                Reset
+              <button
+                id="btn-zoom-reset"
+                type="button"
+                class="btn btn-secondary"
+                title="Fit map to screen (R)"
+              >
+                Fit
               </button>
               <button id="btn-zoom-in" type="button" class="btn btn-icon" aria-label="Zoom in">
                 +
@@ -281,15 +336,58 @@
           </div>
 
           <section id="tab-panel-products" class="drawer-tab-panel" role="tabpanel">
-            <div class="products-panel-bar">
-              <span id="shelf-products-summary" class="hint-text">0 products</span>
-              <button id="btn-open-add-product" type="button" class="btn btn-primary">
-                + Add Product
+            <div class="minimap-card" aria-label="Shelf Front and Back Mini-Map">
+              <div class="minimap-header">
+                <span class="minimap-title">Top-Down Shelf Map</span>
+                <button
+                  id="btn-swap-front-back"
+                  type="button"
+                  class="btn btn-secondary btn-compact"
+                  title="Rotate stock between Front and Back rows"
+                >
+                  Swap Front &harr; Back
+                </button>
+              </div>
+              <div id="shelf-minimap-board" class="minimap-board">
+                <div class="minimap-zone minimap-zone-back">
+                  <span class="minimap-zone-label">BACK ROW</span>
+                </div>
+                <div class="minimap-aisle-divider" aria-hidden="true"></div>
+                <div class="minimap-zone minimap-zone-front">
+                  <span class="minimap-zone-label">FRONT ROW (Aisle)</span>
+                </div>
+                <div class="minimap-slots-grid" aria-hidden="true">
+                  <span>Left</span>
+                  <span>Center</span>
+                  <span>Right</span>
+                </div>
+                <div id="shelf-minimap-pins" class="minimap-pins"></div>
+              </div>
+              <p id="minimap-status" class="hint-text minimap-status">
+                Tap a pin to select, then drag or tap anywhere to place.
+              </p>
+            </div>
+
+            <div class="products-filter-bar">
+              <div class="filter-pills" role="group" aria-label="Filter products by shelf row">
+                <button id="filter-row-all" type="button" class="btn filter-pill is-active">
+                  All
+                </button>
+                <button id="filter-row-front" type="button" class="btn filter-pill">
+                  Front
+                </button>
+                <button id="filter-row-back" type="button" class="btn filter-pill">
+                  Back
+                </button>
+              </div>
+              <button id="btn-open-add-product" type="button" class="btn btn-primary btn-compact">
+                + Add
               </button>
             </div>
+            <span id="shelf-products-summary" class="hint-text">0 products</span>
             <ul id="shelf-products-list" class="product-list"></ul>
             <p id="shelf-products-empty" class="hint-text" hidden>
-              This shelf has no products yet. Tap '+ Add Product' to add one.
+              No matching products on this shelf. Tap '+ Add' to place one.
             </p>
           </section>
 
@@ -298,6 +396,27 @@
               <div class="field-group">
                 <label for="edit-shelf-label">Label</label>
                 <input id="edit-shelf-label" name="label" type="text" required />
+              </div>
+
+              <div class="field-grid">
+                <div class="field-group">
+                  <label for="edit-shelf-shape">Shape</label>
+                  <select id="edit-shelf-shape" name="shape">
+                    <option value="rectangle">Rectangle</option>
+                    <option value="capsule">Capsule</option>
+                    <option value="circle">Circle / Oval</option>
+                    <option value="triangle">Triangle</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="edit-shelf-rotation">Front Edge</label>
+                  <select id="edit-shelf-rotation" name="rotation">
+                    <option value="0">0&deg; (Bottom)</option>
+                    <option value="90">90&deg; (Left)</option>
+                    <option value="180">180&deg; (Top)</option>
+                    <option value="270">270&deg; (Right)</option>
+                  </select>
+                </div>
               </div>
 
               <div class="field-grid">
@@ -319,8 +438,17 @@
                 </div>
               </div>
 
+              <div class="inspector-quick-tools">
+                <button id="btn-rotate-shelf" type="button" class="btn btn-secondary">
+                  Rotate 90&deg;
+                </button>
+                <button id="btn-duplicate-shelf" type="button" class="btn btn-secondary">
+                  Duplicate
+                </button>
+              </div>
+
               <p id="inspector-readonly-hint" class="hint-text" hidden>
-                View Mode is active. Switch to Edit Mode to move, resize, or delete shelves.
+                View Mode is active. Switch to Edit Mode to move, rotate, resize, or delete shelves.
               </p>
 
               <div class="inspector-actions">
@@ -395,6 +523,26 @@
           </div>
           <div class="field-grid">
             <div class="field-group">
+              <label for="add-shelf-shape">Shape</label>
+              <select id="add-shelf-shape" name="shape">
+                <option value="rectangle" selected>Rectangle</option>
+                <option value="capsule">Capsule</option>
+                <option value="circle">Circle / Oval</option>
+                <option value="triangle">Triangle</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="add-shelf-rotation">Front Edge</label>
+              <select id="add-shelf-rotation" name="rotation">
+                <option value="0" selected>0&deg; (Bottom)</option>
+                <option value="90">90&deg; (Left)</option>
+                <option value="180">180&deg; (Top)</option>
+                <option value="270">270&deg; (Right)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-grid">
+            <div class="field-group">
               <label for="add-shelf-x">X (m)</label>
               <input id="add-shelf-x" name="x" type="number" step="0.5" min="0" value="0" required />
             </div>
@@ -455,6 +603,31 @@
               <label for="product-shelf-select">Shelf</label>
               <select id="product-shelf-select" name="shelf_number" required></select>
             </div>
+          </div>
+          <div class="field-group">
+            <label>Shelf Placement (<span id="product-pos-readout">Front &middot; Center</span>)</label>
+            <div class="pos-picker-grid" role="group" aria-label="Quick shelf placement">
+              <button type="button" class="btn pos-slot-btn" data-pos-x="0.2" data-pos-y="0.25">
+                Back L
+              </button>
+              <button type="button" class="btn pos-slot-btn" data-pos-x="0.5" data-pos-y="0.25">
+                Back C
+              </button>
+              <button type="button" class="btn pos-slot-btn" data-pos-x="0.8" data-pos-y="0.25">
+                Back R
+              </button>
+              <button type="button" class="btn pos-slot-btn" data-pos-x="0.2" data-pos-y="0.75">
+                Front L
+              </button>
+              <button type="button" class="btn pos-slot-btn" data-pos-x="0.5" data-pos-y="0.75">
+                Front C
+              </button>
+              <button type="button" class="btn pos-slot-btn" data-pos-x="0.8" data-pos-y="0.75">
+                Front R
+              </button>
+            </div>
+            <input id="product-pos-x" name="pos_x" type="hidden" value="0.5" />
+            <input id="product-pos-y" name="pos_y" type="hidden" value="0.5" />
           </div>
           <div class="modal-actions">
             <button type="button" class="btn btn-secondary" data-close-modal="modal-product">

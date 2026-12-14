@@ -1,4 +1,4 @@
-/** Application UI controller, state sync, search, and product drawer. */
+/** Application UI controller, state sync, shelf mini-map, search, and product drawer. */
 
 import {
   addProduct,
@@ -31,7 +31,11 @@ import {
   ERROR_CODES,
   EXPIRY_STATUS,
   HTTP_STATUS,
+  PRODUCT_POS_LIMITS,
+  PRODUCT_ROW_FILTERS,
+  ROTATION_CONFIG,
   RUNTIME_CONFIG,
+  SHELF_SHAPES,
   STORAGE_KEYS,
   TEXT_LIMITS,
   THEME_MODES,
@@ -40,9 +44,12 @@ import {
   applyServerConfig,
 } from "./constants.js";
 import {
+  findNearestFreeShelfRect,
   formatDate,
   formatDurationShort,
+  formatPosCoord,
   getProductExpiryInfo,
+  getProductSlotLabel,
   hideAlert,
   setLoading,
   showAlert,
@@ -65,16 +72,19 @@ const FOCUSABLE_SELECTOR = [
 
 const state = {
   theme: THEME_MODES.LIGHT,
-  isDemo: true,
   user: null,
   demoStatus: null,
   demoExpiresAtMs: null,
   stores: [],
   activeStoreId: null,
   selectedShelfNumber: null,
+  selectedProductId: null,
+  productRowFilter: PRODUCT_ROW_FILTERS.ALL,
   activeDrawerTab: DRAWER_TABS.PRODUCTS,
   editingProductId: null,
   isEditMode: false,
+  snapToGrid: true,
+  lastLayoutUndo: null,
   isActionLocked: false,
   savingShelvesCount: 0,
   confirmCallback: null,
@@ -86,6 +96,8 @@ let mapCanvas = null;
 let demoTickTimer = null;
 let searchDebounceTimer = null;
 let searchAbortController = null;
+let nudgeCommitTimer = null;
+let nudgeOriginSnapshot = null;
 
 function getEl(id) {
   return document.getElementById(id);
@@ -101,6 +113,47 @@ function getSelectedShelf() {
     return null;
   }
   return (store.shelves || []).find((shelf) => shelf.shelf_number === state.selectedShelfNumber) || null;
+}
+
+function captureShelfSnapshot(shelf) {
+  return {
+    label: shelf.label,
+    x: shelf.x,
+    y: shelf.y,
+    width: shelf.width,
+    height: shelf.height,
+    shape: shelf.shape || SHELF_SHAPES.RECTANGLE,
+    rotation: shelf.rotation ?? 0,
+  };
+}
+
+function recordLayoutUndo(storeId, shelfNumber, previousSnapshot) {
+  state.lastLayoutUndo = {
+    supermarketId: storeId,
+    shelfNumber,
+    previous: previousSnapshot,
+  };
+  renderModeControls();
+}
+
+function clearLayoutUndoIfStale(storeId = null, shelfNumber = null) {
+  if (!state.lastLayoutUndo) {
+    return;
+  }
+  if (storeId !== null && state.lastLayoutUndo.supermarketId !== storeId) {
+    state.lastLayoutUndo = null;
+  } else if (shelfNumber !== null && state.lastLayoutUndo.shelfNumber === shelfNumber) {
+    state.lastLayoutUndo = null;
+  }
+  renderModeControls();
+}
+
+function clearPendingNudgeTimer() {
+  if (nudgeCommitTimer !== null) {
+    window.clearTimeout(nudgeCommitTimer);
+    nudgeCommitTimer = null;
+  }
+  nudgeOriginSnapshot = null;
 }
 
 function getExpiryCssClass(status) {
@@ -159,6 +212,24 @@ function applyTheme(themeMode, { persist = false } = {}) {
   if (mapCanvas) {
     mapCanvas.setTheme(nextTheme);
   }
+}
+
+function renderDragHud(preview) {
+  const chip = getEl("map-hud-chip");
+  if (!chip) {
+    return;
+  }
+  if (!preview || !preview.rect) {
+    chip.hidden = true;
+    chip.classList.remove("is-invalid");
+    return;
+  }
+  const { x, y, width, height } = preview.rect;
+  const unit = RUNTIME_CONFIG.coordinate_unit;
+  const base = `(${x}${unit}, ${y}${unit} · ${width}×${height}${unit})`;
+  chip.textContent = preview.isValid ? base : `${base} · Conflict`;
+  chip.classList.toggle("is-invalid", !preview.isValid);
+  chip.hidden = false;
 }
 
 function updateDemoStatus(demoStatus) {
@@ -283,7 +354,7 @@ function renderEmptyMapHint() {
   }
   if (!store.shelves || store.shelves.length === 0) {
     emptyText.textContent = state.isEditMode
-      ? "No shelves yet. Tap '+ Add Shelf' below to place your first shelf."
+      ? "No shelves yet. Tap '+ Shelf' below to place your first shelf."
       : "No shelves yet. Switch to Edit Mode below to add shelves.";
     emptyBox.hidden = false;
     return;
@@ -295,9 +366,23 @@ function renderModeControls() {
   const modeBtn = getEl("btn-mode-toggle");
   const modeLabel = getEl("mode-toggle-label");
   const addShelfBtn = getEl("btn-add-shelf");
+  const snapBtn = getEl("btn-snap-toggle");
+  const undoBtn = getEl("btn-undo-layout");
+
   modeLabel.textContent = state.isEditMode ? "Edit Mode" : "View Mode";
   modeBtn.classList.toggle("is-editing", state.isEditMode);
   addShelfBtn.disabled = state.isActionLocked || !getActiveStore();
+
+  snapBtn.classList.toggle("is-snap-on", state.snapToGrid);
+  snapBtn.setAttribute("aria-pressed", state.snapToGrid ? "true" : "false");
+  getEl("snap-toggle-label").textContent = state.snapToGrid ? "Snap" : "Free";
+
+  const canUndo =
+    state.isEditMode &&
+    !state.isActionLocked &&
+    Boolean(state.lastLayoutUndo) &&
+    state.lastLayoutUndo.supermarketId === state.activeStoreId;
+  undoBtn.disabled = !canUndo;
 }
 
 function setDrawerTab(tabName) {
@@ -313,25 +398,215 @@ function setDrawerTab(tabName) {
   getEl("tab-panel-layout").hidden = isProducts;
 }
 
+function computeBoardPosition(clientX, clientY) {
+  const board = getEl("shelf-minimap-board");
+  const rect = board.getBoundingClientRect();
+  const rawX = (clientX - rect.left) / Math.max(1, rect.width);
+  const rawY = (clientY - rect.top) / Math.max(1, rect.height);
+  return {
+    posX: formatPosCoord(
+      Math.min(PRODUCT_POS_LIMITS.PIN_CLAMP_MAX, Math.max(PRODUCT_POS_LIMITS.PIN_CLAMP_MIN, rawX))
+    ),
+    posY: formatPosCoord(
+      Math.min(PRODUCT_POS_LIMITS.PIN_CLAMP_MAX, Math.max(PRODUCT_POS_LIMITS.PIN_CLAMP_MIN, rawY))
+    ),
+  };
+}
+
+function renderShelfMinimap(shelf) {
+  const pinsEl = getEl("shelf-minimap-pins");
+  const statusEl = getEl("minimap-status");
+  const swapBtn = getEl("btn-swap-front-back");
+  const products = shelf.products || [];
+
+  pinsEl.textContent = "";
+  swapBtn.disabled = state.isActionLocked || products.length === 0;
+
+  if (products.length === 0) {
+    statusEl.textContent = "No items on this shelf yet. Add one to place it on the map.";
+    return;
+  }
+
+  const hasSelected = products.some((item) => item.product_id === state.selectedProductId);
+  if (!hasSelected) {
+    state.selectedProductId = products[0].product_id;
+  }
+
+  products.forEach((product, idx) => {
+    const posX = formatPosCoord(product.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
+    const posY = formatPosCoord(product.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+    const expiryInfo = getProductExpiryInfo(product.expiration_date);
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = `minimap-pin ${getExpiryCssClass(expiryInfo.status)}`;
+    if (product.product_id === state.selectedProductId) {
+      pin.classList.add("is-selected");
+    }
+    pin.style.left = `${posX * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
+    pin.style.top = `${posY * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
+    pin.textContent = String(idx + 1);
+    pin.setAttribute("aria-label", `${product.name} (${getProductSlotLabel(posX, posY)})`);
+    pin.title = `${product.name} · ${getProductSlotLabel(posX, posY)}`;
+    pin.disabled = state.isActionLocked;
+
+    bindPinPointerDrag(pin, shelf, product);
+    pinsEl.appendChild(pin);
+  });
+
+  const selected = products.find((item) => item.product_id === state.selectedProductId);
+  if (selected) {
+    const sx = formatPosCoord(selected.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
+    const sy = formatPosCoord(selected.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+    statusEl.textContent = `Selected: ${selected.name} · ${getProductSlotLabel(sx, sy)} (${sx}, ${sy})`;
+  }
+}
+
+function bindPinPointerDrag(pin, shelf, product) {
+  let startClientX = 0;
+  let startClientY = 0;
+  let hasMoved = false;
+  let latestX = formatPosCoord(product.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
+  let latestY = formatPosCoord(product.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+  const origX = latestX;
+  const origY = latestY;
+
+  pin.addEventListener("pointerdown", (evt) => {
+    if (state.isActionLocked) {
+      return;
+    }
+    evt.stopPropagation();
+    startClientX = evt.clientX;
+    startClientY = evt.clientY;
+    hasMoved = false;
+    state.selectedProductId = product.product_id;
+    pin.setPointerCapture(evt.pointerId);
+  });
+
+  pin.addEventListener("pointermove", (evt) => {
+    if (!pin.hasPointerCapture(evt.pointerId)) {
+      return;
+    }
+    const dist = Math.hypot(evt.clientX - startClientX, evt.clientY - startClientY);
+    if (dist > UI_TIMERS.MINIMAP_DRAG_THRESHOLD_PX) {
+      hasMoved = true;
+    }
+    if (!hasMoved) {
+      return;
+    }
+    const next = computeBoardPosition(evt.clientX, evt.clientY);
+    latestX = next.posX;
+    latestY = next.posY;
+    pin.style.left = `${latestX * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
+    pin.style.top = `${latestY * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
+    getEl("minimap-status").textContent =
+      `Moving: ${product.name} · ${getProductSlotLabel(latestX, latestY)} (${latestX}, ${latestY})`;
+  });
+
+  const finishDrag = async (evt) => {
+    if (!pin.hasPointerCapture(evt.pointerId)) {
+      return;
+    }
+    pin.releasePointerCapture(evt.pointerId);
+    if (!hasMoved) {
+      renderShelfProducts(shelf);
+      return;
+    }
+    await commitProductPosition(shelf, product, latestX, latestY, origX, origY);
+  };
+
+  pin.addEventListener("pointerup", finishDrag);
+  pin.addEventListener("pointercancel", () => {
+    pin.style.left = `${origX * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
+    pin.style.top = `${origY * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
+    renderShelfMinimap(shelf);
+  });
+}
+
+async function commitProductPosition(shelf, product, nextX, nextY, prevX, prevY) {
+  const store = getActiveStore();
+  if (!store) {
+    return;
+  }
+  await withActionLock(async () => {
+    try {
+      const updated = await updateProduct(store.supermarket_id, product.product_id, {
+        pos_x: nextX,
+        pos_y: nextY,
+      });
+      if (updated.demo_status) {
+        updateDemoStatus(updated.demo_status);
+      }
+      replaceProductInStore(store, updated);
+      syncStoreDataToCanvas();
+      triggerHaptic();
+      showAlert(
+        `Moved '${updated.name}' to ${getProductSlotLabel(updated.pos_x, updated.pos_y)}.`,
+        ALERT_TYPES.SUCCESS
+      );
+    } catch (err) {
+      product.pos_x = prevX;
+      product.pos_y = prevY;
+      renderShelfMinimap(shelf);
+      showAlert(err.message || "Could not update product position.", ALERT_TYPES.ERROR);
+    }
+  });
+}
+
+function renderFilterPills() {
+  getEl("filter-row-all").classList.toggle("is-active", state.productRowFilter === PRODUCT_ROW_FILTERS.ALL);
+  getEl("filter-row-front").classList.toggle("is-active", state.productRowFilter === PRODUCT_ROW_FILTERS.FRONT);
+  getEl("filter-row-back").classList.toggle("is-active", state.productRowFilter === PRODUCT_ROW_FILTERS.BACK);
+}
+
 function renderShelfProducts(shelf) {
   const listEl = getEl("shelf-products-list");
   const emptyEl = getEl("shelf-products-empty");
   const summaryEl = getEl("shelf-products-summary");
   const addBtn = getEl("btn-open-add-product");
-  const products = shelf.products || [];
+  const allProducts = shelf.products || [];
+
+  renderShelfMinimap(shelf);
+  renderFilterPills();
+
+  const frontCount = allProducts.filter(
+    (item) => (item.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y) >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD
+  ).length;
+  const backCount = allProducts.length - frontCount;
+
+  const filtered = allProducts.filter((item) => {
+    const posY = item.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y;
+    if (state.productRowFilter === PRODUCT_ROW_FILTERS.FRONT) {
+      return posY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD;
+    }
+    if (state.productRowFilter === PRODUCT_ROW_FILTERS.BACK) {
+      return posY < PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD;
+    }
+    return true;
+  });
 
   listEl.textContent = "";
   addBtn.disabled = state.isActionLocked;
-  summaryEl.textContent = `${products.length} product${products.length === 1 ? "" : "s"}`;
-  emptyEl.hidden = products.length > 0;
+  summaryEl.textContent = `${allProducts.length} total (${frontCount} front · ${backCount} back)`;
+  emptyEl.hidden = filtered.length > 0;
 
-  for (const product of products) {
+  for (const product of filtered) {
     const expiryInfo = getProductExpiryInfo(product.expiration_date);
+    const posX = formatPosCoord(product.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
+    const posY = formatPosCoord(product.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+    const isFront = posY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD;
+
     const card = document.createElement("li");
     card.className = "product-card";
+    if (product.product_id === state.selectedProductId) {
+      card.classList.add("is-selected");
+    }
 
     const topRow = document.createElement("div");
     topRow.className = "product-card-top";
+    topRow.addEventListener("click", () => {
+      state.selectedProductId = product.product_id;
+      renderShelfProducts(shelf);
+    });
 
     const titleWrap = document.createElement("div");
     const nameEl = document.createElement("div");
@@ -340,7 +615,7 @@ function renderShelfProducts(shelf) {
 
     const metaEl = document.createElement("div");
     metaEl.className = "product-meta";
-    metaEl.textContent = `Barcode: ${product.barcode} · Exp: ${formatDate(product.expiration_date)}`;
+    metaEl.textContent = `${product.barcode} · Exp: ${formatDate(product.expiration_date)} · ${getProductSlotLabel(posX, posY)}`;
 
     titleWrap.appendChild(nameEl);
     titleWrap.appendChild(metaEl);
@@ -354,6 +629,18 @@ function renderShelfProducts(shelf) {
 
     const actionsRow = document.createElement("div");
     actionsRow.className = "product-card-actions";
+
+    const flipBtn = document.createElement("button");
+    flipBtn.type = "button";
+    flipBtn.className = "btn btn-secondary";
+    flipBtn.textContent = isFront ? "To Back" : "To Front";
+    flipBtn.disabled = state.isActionLocked;
+    flipBtn.addEventListener("click", () => {
+      const targetY = isFront
+        ? PRODUCT_POS_LIMITS.BACK_DEFAULT_Y
+        : PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y;
+      commitProductPosition(shelf, product, posX, targetY, posX, posY);
+    });
 
     const editBtn = document.createElement("button");
     editBtn.type = "button";
@@ -369,6 +656,7 @@ function renderShelfProducts(shelf) {
     deleteBtn.disabled = state.isActionLocked;
     deleteBtn.addEventListener("click", () => requestDeleteProduct(product));
 
+    actionsRow.appendChild(flipBtn);
     actionsRow.appendChild(editBtn);
     actionsRow.appendChild(deleteBtn);
 
@@ -384,6 +672,7 @@ function renderInspector({ focusDrawer = false } = {}) {
   if (!shelf) {
     const wasOpen = !panel.hidden;
     panel.hidden = true;
+    state.selectedProductId = null;
     if (wasOpen && state.lastFocusedBeforeDrawer && document.contains(state.lastFocusedBeforeDrawer)) {
       state.lastFocusedBeforeDrawer.focus();
       state.lastFocusedBeforeDrawer = null;
@@ -400,19 +689,29 @@ function renderInspector({ focusDrawer = false } = {}) {
   renderShelfProducts(shelf);
 
   getEl("edit-shelf-label").value = shelf.label;
+  getEl("edit-shelf-shape").value = shelf.shape || SHELF_SHAPES.RECTANGLE;
+  getEl("edit-shelf-rotation").value = String(shelf.rotation ?? 0);
   getEl("edit-shelf-x").value = String(shelf.x);
   getEl("edit-shelf-y").value = String(shelf.y);
   getEl("edit-shelf-w").value = String(shelf.width);
   getEl("edit-shelf-h").value = String(shelf.height);
 
   const canEdit = state.isEditMode && !state.isActionLocked;
-  getEl("edit-shelf-label").disabled = !canEdit;
-  getEl("edit-shelf-x").disabled = !canEdit;
-  getEl("edit-shelf-y").disabled = !canEdit;
-  getEl("edit-shelf-w").disabled = !canEdit;
-  getEl("edit-shelf-h").disabled = !canEdit;
-  getEl("btn-save-shelf").disabled = !canEdit;
-  getEl("btn-delete-shelf").disabled = !canEdit;
+  for (const id of [
+    "edit-shelf-label",
+    "edit-shelf-shape",
+    "edit-shelf-rotation",
+    "edit-shelf-x",
+    "edit-shelf-y",
+    "edit-shelf-w",
+    "edit-shelf-h",
+    "btn-rotate-shelf",
+    "btn-duplicate-shelf",
+    "btn-save-shelf",
+    "btn-delete-shelf",
+  ]) {
+    getEl(id).disabled = !canEdit;
+  }
   getEl("inspector-readonly-hint").hidden = state.isEditMode;
 
   if (focusDrawer) {
@@ -434,6 +733,10 @@ function selectShelfOnMap(shelfNumber, { tab = null, focusDrawer = false } = {})
   if (tab) {
     state.activeDrawerTab = tab;
   }
+  if (state.selectedShelfNumber !== shelfNumber) {
+    state.selectedProductId = null;
+    clearPendingNudgeTimer();
+  }
   state.selectedShelfNumber = shelfNumber;
   if (mapCanvas) {
     mapCanvas.selectShelf(shelfNumber);
@@ -443,8 +746,11 @@ function selectShelfOnMap(shelfNumber, { tab = null, focusDrawer = false } = {})
 
 function selectActiveStore(storeId) {
   clearSearchState();
+  clearPendingNudgeTimer();
   state.activeStoreId = storeId;
   state.selectedShelfNumber = null;
+  state.selectedProductId = null;
+  clearLayoutUndoIfStale(storeId);
   setSavedStoreId(storeId);
   renderStoreSwitcher();
   renderStoreSummary();
@@ -572,13 +878,17 @@ function getActionLockButtons() {
     getEl("btn-new-store"),
     getEl("btn-auth-action"),
     getEl("btn-add-shelf"),
+    getEl("btn-undo-layout"),
     getEl("btn-submit-store"),
     getEl("btn-submit-shelf"),
     getEl("btn-submit-product"),
     getEl("btn-submit-login"),
+    getEl("btn-rotate-shelf"),
+    getEl("btn-duplicate-shelf"),
     getEl("btn-save-shelf"),
     getEl("btn-delete-shelf"),
     getEl("btn-open-add-product"),
+    getEl("btn-swap-front-back"),
     getEl("btn-demo-restart"),
     getEl("btn-confirm-accept"),
   ];
@@ -618,7 +928,6 @@ async function loadStoresAndRender() {
 }
 
 async function ensureDemoSession() {
-  state.isDemo = true;
   state.user = null;
   const existingId = getDemoSessionId();
   if (existingId) {
@@ -643,7 +952,6 @@ async function initializeSession() {
   if (token) {
     try {
       const user = await fetchCurrentUser();
-      state.isDemo = false;
       state.user = user;
       state.demoStatus = null;
       renderTopBarStatus();
@@ -712,6 +1020,24 @@ function populateProductShelfOptions(store, selectedShelfNumber) {
   }
 }
 
+function setModalProductPosition(posX, posY) {
+  const safeX = formatPosCoord(posX);
+  const safeY = formatPosCoord(posY);
+  getEl("product-pos-x").value = String(safeX);
+  getEl("product-pos-y").value = String(safeY);
+  getEl("product-pos-readout").textContent = `${getProductSlotLabel(safeX, safeY)} (${safeX}, ${safeY})`;
+
+  document.querySelectorAll(".pos-slot-btn").forEach((btn) => {
+    const bx = Number(btn.getAttribute("data-pos-x"));
+    const by = Number(btn.getAttribute("data-pos-y"));
+    const sameRow =
+      (by >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD) ===
+      (safeY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD);
+    const closeX = Math.abs(bx - safeX) < 0.16;
+    btn.classList.toggle("is-active", sameRow && closeX);
+  });
+}
+
 function openProductModal(defaultShelfNumber, product = null) {
   const store = getActiveStore();
   if (!store || !store.shelves || store.shelves.length === 0) {
@@ -727,6 +1053,10 @@ function openProductModal(defaultShelfNumber, product = null) {
   getEl("product-barcode").value = product ? product.barcode : "";
   getEl("product-expiry").value = product ? formatDate(product.expiration_date) : formatDate(new Date());
   populateProductShelfOptions(store, product ? product.shelf_number : defaultShelfNumber);
+  setModalProductPosition(
+    product ? (product.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X) : PRODUCT_POS_LIMITS.SLOT_CENTER_X,
+    product ? (product.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y) : PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y
+  );
 
   openModal("modal-product");
 }
@@ -742,8 +1072,17 @@ async function handleProductSubmit(evt) {
   const barcode = getEl("product-barcode").value;
   const expirationDate = getEl("product-expiry").value;
   const shelfNumber = Number(getEl("product-shelf-select").value);
+  const posX = formatPosCoord(getEl("product-pos-x").value);
+  const posY = formatPosCoord(getEl("product-pos-y").value);
 
-  const validationError = validateProductForm({ name, barcode, expirationDate, shelfNumber });
+  const validationError = validateProductForm({
+    name,
+    barcode,
+    expirationDate,
+    shelfNumber,
+    posX,
+    posY,
+  });
   if (validationError) {
     showAlert(validationError, ALERT_TYPES.WARNING);
     return;
@@ -754,6 +1093,8 @@ async function handleProductSubmit(evt) {
     barcode: barcode.trim(),
     expiration_date: formatDate(expirationDate),
     shelf_number: shelfNumber,
+    pos_x: posX,
+    pos_y: posY,
   };
 
   await withActionLock(async () => {
@@ -765,6 +1106,7 @@ async function handleProductSubmit(evt) {
         }
         replaceProductInStore(store, updated);
         state.selectedShelfNumber = updated.shelf_number;
+        state.selectedProductId = updated.product_id;
         closeModal("modal-product");
         syncStoreDataToCanvas();
         triggerHaptic();
@@ -776,6 +1118,7 @@ async function handleProductSubmit(evt) {
         }
         addProductToLocalStore(store, created);
         state.selectedShelfNumber = created.shelf_number;
+        state.selectedProductId = created.product_id;
         closeModal("modal-product");
         syncStoreDataToCanvas();
         triggerHaptic();
@@ -785,6 +1128,74 @@ async function handleProductSubmit(evt) {
       showAlert(err.message || "Could not save product.", ALERT_TYPES.ERROR);
     }
   });
+}
+
+async function handleSwapFrontBack() {
+  const store = getActiveStore();
+  const shelf = getSelectedShelf();
+  if (!store || !shelf || !(shelf.products || []).length) {
+    return;
+  }
+
+  const products = shelf.products;
+  const selected = products.find((item) => item.product_id === state.selectedProductId);
+  if (selected) {
+    const curX = formatPosCoord(selected.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
+    const curY = formatPosCoord(selected.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+    const nextY =
+      curY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD
+        ? PRODUCT_POS_LIMITS.BACK_DEFAULT_Y
+        : PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y;
+    await commitProductPosition(shelf, selected, curX, nextY, curX, curY);
+    return;
+  }
+
+  const backItems = products
+    .filter((p) => (p.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y) < PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD)
+    .sort((a, b) => a.expiration_date.localeCompare(b.expiration_date));
+  const frontItems = products
+    .filter((p) => (p.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y) >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD)
+    .sort((a, b) => b.expiration_date.localeCompare(a.expiration_date));
+
+  if (backItems.length > 0 && frontItems.length > 0) {
+    const oldestBack = backItems[0];
+    const newestFront = frontItems[0];
+    const backY = formatPosCoord(oldestBack.pos_y ?? PRODUCT_POS_LIMITS.BACK_DEFAULT_Y);
+    const frontY = formatPosCoord(newestFront.pos_y ?? PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y);
+    await withActionLock(async () => {
+      try {
+        const resA = await updateProduct(store.supermarket_id, oldestBack.product_id, {
+          pos_y: frontY,
+        });
+        const resB = await updateProduct(store.supermarket_id, newestFront.product_id, {
+          pos_y: backY,
+        });
+        if (resB.demo_status || resA.demo_status) {
+          updateDemoStatus(resB.demo_status || resA.demo_status);
+        }
+        replaceProductInStore(store, resA);
+        replaceProductInStore(store, resB);
+        syncStoreDataToCanvas();
+        triggerHaptic();
+        showAlert(
+          `Rotated '${resA.name}' to Front and '${resB.name}' to Back.`,
+          ALERT_TYPES.SUCCESS
+        );
+      } catch (err) {
+        showAlert(err.message || "Could not swap front and back items.", ALERT_TYPES.ERROR);
+      }
+    });
+    return;
+  }
+
+  const fallback = backItems[0] || frontItems[0];
+  const fy = formatPosCoord(fallback.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+  const fx = formatPosCoord(fallback.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
+  const targetY =
+    fy >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD
+      ? PRODUCT_POS_LIMITS.BACK_DEFAULT_Y
+      : PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y;
+  await commitProductPosition(shelf, fallback, fx, targetY, fx, fy);
 }
 
 function removeProductFromLocalStore(store, productId) {
@@ -823,6 +1234,9 @@ function requestDeleteProduct(product) {
             updateDemoStatus(result.demo_status);
           }
           removeProductFromLocalStore(store, product.product_id);
+          if (state.selectedProductId === product.product_id) {
+            state.selectedProductId = null;
+          }
           syncStoreDataToCanvas();
           triggerHaptic();
           showAlert(`Removed '${product.name}'.`, ALERT_TYPES.SUCCESS);
@@ -899,6 +1313,7 @@ function renderSearchResults(products, query) {
     btn.addEventListener("click", () => {
       triggerHaptic();
       panel.hidden = true;
+      state.selectedProductId = product.product_id;
       selectShelfOnMap(product.shelf_number, { tab: DRAWER_TABS.PRODUCTS, focusDrawer: true });
     });
 
@@ -986,6 +1401,10 @@ async function handleShelfCommitRect(shelfNumber, nextRect, prevRect) {
     return;
   }
 
+  const prevSnapshot = {
+    ...captureShelfSnapshot(shelf),
+    ...prevRect,
+  };
   Object.assign(shelf, nextRect);
   renderInspector();
   state.savingShelvesCount += 1;
@@ -1002,10 +1421,13 @@ async function handleShelfCommitRect(shelfNumber, nextRect, prevRect) {
       y: updated.y,
       width: updated.width,
       height: updated.height,
+      shape: updated.shape,
+      rotation: updated.rotation,
     });
     if (updated.demo_status) {
       updateDemoStatus(updated.demo_status);
     }
+    recordLayoutUndo(store.supermarket_id, shelfNumber, prevSnapshot);
     triggerHaptic();
     showAlert(`Saved Shelf #${shelfNumber}.`, ALERT_TYPES.SUCCESS);
   } catch (err) {
@@ -1027,7 +1449,11 @@ function parseSnappedInput(rawValue) {
     return rawValue;
   }
   const num = Number(rawValue);
-  return Number.isFinite(num) ? snapToGrid(num) : rawValue;
+  if (!Number.isFinite(num)) {
+    return rawValue;
+  }
+  const step = state.snapToGrid ? RUNTIME_CONFIG.grid_snap_step_m : CANVAS_CONFIG.FINE_SNAP_STEP_M;
+  return snapToGrid(num, step);
 }
 
 async function handleCreateStoreSubmit(evt) {
@@ -1070,6 +1496,8 @@ async function handleAddShelfSubmit(evt) {
   const store = getActiveStore();
   const shelfNumber = getEl("add-shelf-number").value;
   const label = getEl("add-shelf-label").value;
+  const shape = getEl("add-shelf-shape").value;
+  const rotation = Number(getEl("add-shelf-rotation").value);
   const x = parseSnappedInput(getEl("add-shelf-x").value);
   const y = parseSnappedInput(getEl("add-shelf-y").value);
   const width = parseSnappedInput(getEl("add-shelf-w").value);
@@ -1082,6 +1510,8 @@ async function handleAddShelfSubmit(evt) {
     y,
     width,
     height,
+    shape,
+    rotation,
     store,
   });
   if (validationError) {
@@ -1095,6 +1525,8 @@ async function handleAddShelfSubmit(evt) {
         shelf_number: Number(shelfNumber),
         label: label.trim(),
         rect: { x, y, width, height },
+        shape,
+        rotation,
       });
       if (created.demo_status) {
         updateDemoStatus(created.demo_status);
@@ -1126,6 +1558,8 @@ async function handleSaveInspectorSubmit(evt) {
   }
 
   const label = getEl("edit-shelf-label").value;
+  const shape = getEl("edit-shelf-shape").value;
+  const rotation = Number(getEl("edit-shelf-rotation").value);
   const x = parseSnappedInput(getEl("edit-shelf-x").value);
   const y = parseSnappedInput(getEl("edit-shelf-y").value);
   const width = parseSnappedInput(getEl("edit-shelf-w").value);
@@ -1138,6 +1572,8 @@ async function handleSaveInspectorSubmit(evt) {
     y,
     width,
     height,
+    shape,
+    rotation,
     store,
   });
   if (validationError) {
@@ -1145,11 +1581,14 @@ async function handleSaveInspectorSubmit(evt) {
     return;
   }
 
+  const prevSnapshot = captureShelfSnapshot(shelf);
   await withActionLock(async () => {
     try {
       const updated = await updateShelf(store.supermarket_id, shelf.shelf_number, {
         label: label.trim(),
         rect: { x, y, width, height },
+        shape,
+        rotation,
       });
       Object.assign(shelf, {
         label: updated.label,
@@ -1157,10 +1596,13 @@ async function handleSaveInspectorSubmit(evt) {
         y: updated.y,
         width: updated.width,
         height: updated.height,
+        shape: updated.shape,
+        rotation: updated.rotation,
       });
       if (updated.demo_status) {
         updateDemoStatus(updated.demo_status);
       }
+      recordLayoutUndo(store.supermarket_id, shelf.shelf_number, prevSnapshot);
       syncStoreDataToCanvas();
       triggerHaptic();
       showAlert(`Updated Shelf #${shelf.shelf_number}.`, ALERT_TYPES.SUCCESS);
@@ -1168,6 +1610,222 @@ async function handleSaveInspectorSubmit(evt) {
       showAlert(err.message || "Could not update shelf.", ALERT_TYPES.ERROR);
     }
   });
+}
+
+async function handleRotateShelfClick() {
+  if (!state.isEditMode) {
+    showAlert("Switch to Edit Mode to rotate shelves.", ALERT_TYPES.WARNING);
+    return;
+  }
+  const store = getActiveStore();
+  const shelf = getSelectedShelf();
+  if (!store || !shelf) {
+    return;
+  }
+
+  const prevSnapshot = captureShelfSnapshot(shelf);
+  const nextRotation = ((shelf.rotation ?? 0) + ROTATION_CONFIG.STEP_DEG) % ROTATION_CONFIG.FULL_DEG;
+
+  await withActionLock(async () => {
+    try {
+      const updated = await updateShelf(store.supermarket_id, shelf.shelf_number, {
+        rotation: nextRotation,
+      });
+      Object.assign(shelf, {
+        rotation: updated.rotation,
+      });
+      if (updated.demo_status) {
+        updateDemoStatus(updated.demo_status);
+      }
+      recordLayoutUndo(store.supermarket_id, shelf.shelf_number, prevSnapshot);
+      syncStoreDataToCanvas();
+      triggerHaptic();
+      showAlert(`Rotated Shelf #${shelf.shelf_number} to ${updated.rotation}°.`, ALERT_TYPES.SUCCESS);
+    } catch (err) {
+      showAlert(err.message || "Could not rotate shelf.", ALERT_TYPES.ERROR);
+    }
+  });
+}
+
+async function handleDuplicateShelfClick() {
+  if (!state.isEditMode) {
+    showAlert("Switch to Edit Mode to duplicate shelves.", ALERT_TYPES.WARNING);
+    return;
+  }
+  const store = getActiveStore();
+  const shelf = getSelectedShelf();
+  if (!store || !shelf) {
+    return;
+  }
+
+  const nextNum = suggestNextShelfNumber(store);
+  const nextLabel = `${shelf.label} (Copy)`.slice(0, TEXT_LIMITS.MAX_LABEL);
+  const step = state.snapToGrid ? RUNTIME_CONFIG.grid_snap_step_m : CANVAS_CONFIG.FINE_SNAP_STEP_M;
+  const freeRect = findNearestFreeShelfRect(store, shelf, step);
+
+  if (!freeRect) {
+    getEl("add-shelf-number").value = String(nextNum);
+    getEl("add-shelf-label").value = nextLabel;
+    getEl("add-shelf-shape").value = shelf.shape || SHELF_SHAPES.RECTANGLE;
+    getEl("add-shelf-rotation").value = String(shelf.rotation ?? 0);
+    getEl("add-shelf-w").value = String(shelf.width);
+    getEl("add-shelf-h").value = String(shelf.height);
+    openModal("modal-add-shelf");
+    showAlert("Floor is tight around this shelf. Choose coordinates to place the copy.", ALERT_TYPES.INFO);
+    return;
+  }
+
+  await withActionLock(async () => {
+    try {
+      const created = await addShelf(store.supermarket_id, {
+        shelf_number: nextNum,
+        label: nextLabel,
+        rect: freeRect,
+        shape: shelf.shape || SHELF_SHAPES.RECTANGLE,
+        rotation: shelf.rotation ?? 0,
+      });
+      if (created.demo_status) {
+        updateDemoStatus(created.demo_status);
+      }
+      store.shelves = [...(store.shelves || []), created];
+      state.selectedShelfNumber = created.shelf_number;
+      syncStoreDataToCanvas();
+      triggerHaptic();
+      showAlert(`Duplicated as Shelf #${created.shelf_number}.`, ALERT_TYPES.SUCCESS);
+    } catch (err) {
+      showAlert(err.message || "Could not duplicate shelf.", ALERT_TYPES.ERROR);
+    }
+  });
+}
+
+async function handleUndoLayout() {
+  const undo = state.lastLayoutUndo;
+  const store = getActiveStore();
+  if (!state.isEditMode || !undo || !store || undo.supermarketId !== store.supermarket_id) {
+    return;
+  }
+  const shelf = (store.shelves || []).find((item) => item.shelf_number === undo.shelfNumber);
+  if (!shelf) {
+    clearLayoutUndoIfStale();
+    return;
+  }
+
+  const prev = undo.previous;
+  await withActionLock(async () => {
+    try {
+      const updated = await updateShelf(store.supermarket_id, shelf.shelf_number, {
+        label: prev.label,
+        rect: { x: prev.x, y: prev.y, width: prev.width, height: prev.height },
+        shape: prev.shape,
+        rotation: prev.rotation,
+      });
+      Object.assign(shelf, {
+        label: updated.label,
+        x: updated.x,
+        y: updated.y,
+        width: updated.width,
+        height: updated.height,
+        shape: updated.shape,
+        rotation: updated.rotation,
+      });
+      if (updated.demo_status) {
+        updateDemoStatus(updated.demo_status);
+      }
+      state.lastLayoutUndo = null;
+      syncStoreDataToCanvas();
+      triggerHaptic();
+      showAlert(`Reverted Shelf #${shelf.shelf_number} layout change.`, ALERT_TYPES.INFO);
+    } catch (err) {
+      showAlert(err.message || "Could not undo shelf move.", ALERT_TYPES.ERROR);
+    }
+  });
+}
+
+function handleNudgeKey(evt) {
+  if (!state.isEditMode || state.isActionLocked || state.selectedShelfNumber === null) {
+    return false;
+  }
+  const step = evt.shiftKey ? CANVAS_CONFIG.NUDGE_FINE_STEP_M : RUNTIME_CONFIG.grid_snap_step_m;
+  let dx = 0;
+  let dy = 0;
+  if (evt.key === "ArrowLeft") {
+    dx = -step;
+  } else if (evt.key === "ArrowRight") {
+    dx = step;
+  } else if (evt.key === "ArrowUp") {
+    dy = -step;
+  } else if (evt.key === "ArrowDown") {
+    dy = step;
+  } else {
+    return false;
+  }
+
+  evt.preventDefault();
+  const store = getActiveStore();
+  const shelf = getSelectedShelf();
+  if (!store || !shelf) {
+    return true;
+  }
+
+  if (!nudgeOriginSnapshot) {
+    nudgeOriginSnapshot = captureShelfSnapshot(shelf);
+  }
+
+  const nextRect = {
+    x: snapToGrid(shelf.x + dx, step),
+    y: snapToGrid(shelf.y + dy, step),
+    width: shelf.width,
+    height: shelf.height,
+  };
+  const err = validateShelfInStore({
+    store,
+    shelfNumber: shelf.shelf_number,
+    rect: nextRect,
+  });
+  if (err) {
+    renderDragHud({ shelfNumber: shelf.shelf_number, rect: nextRect, isValid: false, error: err });
+    showAlert(err, ALERT_TYPES.WARNING);
+    return true;
+  }
+
+  Object.assign(shelf, nextRect);
+  renderDragHud({ shelfNumber: shelf.shelf_number, rect: nextRect, isValid: true });
+  syncStoreDataToCanvas();
+
+  if (nudgeCommitTimer !== null) {
+    window.clearTimeout(nudgeCommitTimer);
+  }
+  const targetStoreId = store.supermarket_id;
+  const targetShelfNumber = shelf.shelf_number;
+  nudgeCommitTimer = window.setTimeout(async () => {
+    const origin = nudgeOriginSnapshot;
+    nudgeCommitTimer = null;
+    nudgeOriginSnapshot = null;
+    renderDragHud(null);
+    if (!origin) {
+      return;
+    }
+    try {
+      const updated = await updateShelf(targetStoreId, targetShelfNumber, {
+        rect: {
+          x: shelf.x,
+          y: shelf.y,
+          width: shelf.width,
+          height: shelf.height,
+        },
+      });
+      if (updated.demo_status) {
+        updateDemoStatus(updated.demo_status);
+      }
+      recordLayoutUndo(targetStoreId, targetShelfNumber, origin);
+      triggerHaptic();
+    } catch (saveErr) {
+      Object.assign(shelf, { x: origin.x, y: origin.y, width: origin.width, height: origin.height });
+      syncStoreDataToCanvas();
+      showAlert(saveErr.message || "Could not save nudged shelf position.", ALERT_TYPES.ERROR);
+    }
+  }, UI_TIMERS.NUDGE_COMMIT_DEBOUNCE_MS);
+  return true;
 }
 
 async function executeShelfDelete(store, shelfNumber, force) {
@@ -1179,6 +1837,8 @@ async function executeShelfDelete(store, shelfNumber, force) {
       }
       store.shelves = (store.shelves || []).filter((item) => item.shelf_number !== shelfNumber);
       state.selectedShelfNumber = null;
+      state.selectedProductId = null;
+      clearLayoutUndoIfStale(store.supermarket_id, shelfNumber);
       syncStoreDataToCanvas();
       triggerHaptic();
       showAlert(`Deleted Shelf #${shelfNumber}.`, ALERT_TYPES.SUCCESS);
@@ -1239,7 +1899,6 @@ async function handleLoginSubmit(evt) {
       const oldDemoId = getDemoSessionId();
       setAuthToken(result.access_token);
       setDemoSessionId(null);
-      state.isDemo = false;
       state.user = result.user;
       state.demoStatus = null;
       if (oldDemoId) {
@@ -1263,7 +1922,6 @@ async function handleRestartDemo() {
       setDemoSessionId(null);
       const created = await createDemoSession();
       setDemoSessionId(created.session_id);
-      state.isDemo = true;
       state.user = null;
       updateDemoStatus(created.demo_status);
       closeAllModals();
@@ -1287,8 +1945,23 @@ function toggleEditMode() {
   renderInspector();
   showAlert(
     state.isEditMode
-      ? "Edit Mode enabled. Drag or resize shelves on the map."
+      ? "Edit Mode enabled. Drag, resize, rotate, or nudge shelves."
       : "View Mode enabled. Shelves are locked against accidental drags.",
+    ALERT_TYPES.INFO
+  );
+}
+
+function toggleSnapMode() {
+  state.snapToGrid = !state.snapToGrid;
+  if (mapCanvas) {
+    mapCanvas.setSnapToGrid(state.snapToGrid);
+  }
+  triggerHaptic();
+  renderModeControls();
+  showAlert(
+    state.snapToGrid
+      ? `Grid snap enabled (${RUNTIME_CONFIG.grid_snap_step_m}m steps).`
+      : "Free placement enabled with edge alignment guides.",
     ALERT_TYPES.INFO
   );
 }
@@ -1372,6 +2045,47 @@ function bindSearchAndFloorEvents() {
   });
   getEl("tab-btn-products").addEventListener("click", () => setDrawerTab(DRAWER_TABS.PRODUCTS));
   getEl("tab-btn-layout").addEventListener("click", () => setDrawerTab(DRAWER_TABS.LAYOUT));
+
+  getEl("filter-row-all").addEventListener("click", () => {
+    state.productRowFilter = PRODUCT_ROW_FILTERS.ALL;
+    const shelf = getSelectedShelf();
+    if (shelf) {
+      renderShelfProducts(shelf);
+    }
+  });
+  getEl("filter-row-front").addEventListener("click", () => {
+    state.productRowFilter = PRODUCT_ROW_FILTERS.FRONT;
+    const shelf = getSelectedShelf();
+    if (shelf) {
+      renderShelfProducts(shelf);
+    }
+  });
+  getEl("filter-row-back").addEventListener("click", () => {
+    state.productRowFilter = PRODUCT_ROW_FILTERS.BACK;
+    const shelf = getSelectedShelf();
+    if (shelf) {
+      renderShelfProducts(shelf);
+    }
+  });
+
+  getEl("btn-swap-front-back").addEventListener("click", handleSwapFrontBack);
+
+  getEl("shelf-minimap-board").addEventListener("click", (evt) => {
+    if (state.isActionLocked || (evt.target instanceof Element && evt.target.closest(".minimap-pin"))) {
+      return;
+    }
+    const shelf = getSelectedShelf();
+    if (!shelf || !(shelf.products || []).length) {
+      return;
+    }
+    const targetProduct =
+      shelf.products.find((item) => item.product_id === state.selectedProductId) || shelf.products[0];
+    const next = computeBoardPosition(evt.clientX, evt.clientY);
+    const prevX = formatPosCoord(targetProduct.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
+    const prevY = formatPosCoord(targetProduct.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+    commitProductPosition(shelf, targetProduct, next.posX, next.posY, prevX, prevY);
+  });
+
   getEl("btn-open-add-product").addEventListener("click", () => {
     const shelf = getSelectedShelf();
     if (!shelf) {
@@ -1381,6 +2095,8 @@ function bindSearchAndFloorEvents() {
     openProductModal(shelf.shelf_number, null);
   });
   getEl("btn-mode-toggle").addEventListener("click", toggleEditMode);
+  getEl("btn-snap-toggle").addEventListener("click", toggleSnapMode);
+  getEl("btn-undo-layout").addEventListener("click", handleUndoLayout);
   getEl("btn-add-shelf").addEventListener("click", () => {
     const store = getActiveStore();
     if (!store) {
@@ -1411,8 +2127,19 @@ function bindFormAndModalEvents() {
   getEl("form-add-shelf").addEventListener("submit", handleAddShelfSubmit);
   getEl("form-product").addEventListener("submit", handleProductSubmit);
   getEl("shelf-edit-form").addEventListener("submit", handleSaveInspectorSubmit);
+  getEl("btn-rotate-shelf").addEventListener("click", handleRotateShelfClick);
+  getEl("btn-duplicate-shelf").addEventListener("click", handleDuplicateShelfClick);
   getEl("btn-delete-shelf").addEventListener("click", handleDeleteShelfClick);
   getEl("form-login").addEventListener("submit", handleLoginSubmit);
+
+  document.querySelectorAll(".pos-slot-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setModalProductPosition(
+        Number(btn.getAttribute("data-pos-x")),
+        Number(btn.getAttribute("data-pos-y"))
+      );
+    });
+  });
 
   getEl("btn-demo-restart").addEventListener("click", handleRestartDemo);
   getEl("btn-demo-signin").addEventListener("click", () => {
@@ -1470,6 +2197,23 @@ function bindGlobalEvents() {
     if (tag === "input" || tag === "textarea" || tag === "select") {
       return;
     }
+
+    if ((evt.ctrlKey || evt.metaKey) && !evt.shiftKey && evt.key.toLowerCase() === "z") {
+      evt.preventDefault();
+      handleUndoLayout();
+      return;
+    }
+
+    if (evt.key === "Delete" && state.isEditMode && state.selectedShelfNumber !== null) {
+      evt.preventDefault();
+      handleDeleteShelfClick();
+      return;
+    }
+
+    if (handleNudgeKey(evt)) {
+      return;
+    }
+
     if (evt.key.toLowerCase() === "e") {
       toggleEditMode();
     } else if (evt.key === "0" || evt.key.toLowerCase() === "r") {
@@ -1551,6 +2295,7 @@ async function bootApp() {
         selectShelfOnMap(shelfNumber, { tab: DRAWER_TABS.PRODUCTS, focusDrawer: true });
       },
       onCommitShelfRect: handleShelfCommitRect,
+      onDragPreview: renderDragHud,
     });
   } catch (err) {
     showAlert(err.message, ALERT_TYPES.ERROR);

@@ -48,7 +48,6 @@ class DemoSession:
     """Isolated RAM workspace for demo user."""
 
     session_id: str
-    created_at: float
     expires_at: float
     remaining_edits: int
     stores: dict[str, Supermarket]
@@ -188,7 +187,6 @@ class DemoSessionManager:
             session_id = secrets.token_urlsafe(DEMO_TOKEN_BYTES)
             session = DemoSession(
                 session_id=session_id,
-                created_at=now,
                 expires_at=now + self._ttl_seconds,
                 remaining_edits=self._max_edits,
                 stores=_build_sample_stores(),

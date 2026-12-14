@@ -97,15 +97,15 @@
 - [x] **Supermarket Color System & Light/Dark Theme Tokens:** Define one cohesive supermarket palette (Fresh Emerald Green primary + Neutral Slate surfaces/borders + Amber/Crimson expiry accents) with exact Light and Dark shades in central CSS custom properties (`:root` / `[data-theme="dark"]`) and a single `getThemeColors()` helper in `constants.js`. Remove all hardcoded hex colors and magic UI numbers from CSS, `canvas.js`, and `ui.js`.
 - [x] **Theme Switcher & Persistence:** Add a clean Light/Dark toggle button in the top bar (respecting `prefers-color-scheme` by default, saving choice in `localStorage`) that smoothly updates DOM styles and redraws the Konva floor/shelf layers.
 - [x] **Minimalist UI Redesign:** Compact the top bar, form inputs, and action buttons into a sleek, airy, low-clutter layout using central spacing/radius/size constants (smaller, crisp icon+label buttons on desktop and a slim floating bottom control pill on mobile while keeping touch hit-areas comfortable).
-- [ ] **Multi-Shape Shelf Rendering on Konva.js:** Render shelves as `rectangle`, `circle`, `triangle`, or `capsule` inside their `(x, y, width, height)` bounding box with `rotation`, clear **Front Edge** indicator stripe, and shape-aware label/button centering (e.g., triangle centroid) so text never overflows edges.
-- [ ] **Smart Shelf Dragging & Layout Helpers:**
+- [x] **Multi-Shape Shelf Rendering on Konva.js:** Render shelves as `rectangle`, `circle`, `triangle`, or `capsule` inside their `(x, y, width, height)` bounding box with `rotation`, clear **Front Edge** indicator stripe, and shape-aware label/button centering (e.g., triangle centroid) so text never overflows edges.
+- [x] **Smart Shelf Dragging & Layout Helpers:**
   - Show temporary dashed alignment guide lines while dragging near other shelves' edges/centers.
   - Show real-time red dashed boundary/overlap preview *during* drag/resize before dropping, plus a subtle live `(x, y · w×h)` HUD chip.
   - Add quick 90° Rotate, Duplicate Shelf (empty copy), Snap-to-Grid toggle, "Fit Map to Screen" button, meter ruler ticks along store edges, keyboard arrow-key nudging (`0.5m` / `Shift` fine step), and single-step **Undo Last Move**.
-- [ ] **Visual Front/Back Product Placement Inside Shelves:**
+- [x] **Visual Front/Back Product Placement Inside Shelves:**
   - Inside the shelf drawer/panel, add an interactive **2D Top-Down Shelf Mini-Map** divided clearly into **Back Row** and **Front Row** (with Left/Center/Right visual slots) where users can tap or drag product pins to position items visually, plus quick `Front` / `Back` filter tabs and a one-tap **Swap Front ↔ Back** action for easy stock rotation.
   - On the main 2D store map (when zoomed in / LOD threshold from `constants.js`), display mini color-coded product dots at their relative `pos_x, pos_y` positions inside each shelf so Front vs. Back items and expiry alerts are visible at a glance.
-- [ ] **UX Polish & Feedback:** Add subtle non-blocking toast notifications, clean empty-state prompts for empty stores/shelves, and keyboard shortcuts (`Esc` to close drawer, `Ctrl+Z` to undo layout change, `Delete` with confirm).
+- [x] **UX Polish & Feedback:** Add subtle non-blocking toast notifications, clean empty-state prompts for empty stores/shelves, and keyboard shortcuts (`Esc` to close drawer, `Ctrl+Z` to undo layout change, `Delete` with confirm).
 
 ## FINAL: Docker, Hosting & Final Docs
 - [ ] Containerize the Python backend with **Docker**: create a lightweight `Dockerfile` (based on `python:3.12-slim`, `--no-cache-dir`, non-root user), a `.dockerignore`, and a `docker-compose.yml` running pending SQL migrations (`make migration` / migration CLI) against the **persistent Docker volume** before starting `uvicorn` with `--workers 1`, `.env` config, and `/health` check.

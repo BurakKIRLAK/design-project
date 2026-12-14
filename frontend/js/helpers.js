@@ -6,6 +6,7 @@ import {
   FLOAT_TOLERANCE,
   GRID_SNAP_SCALE,
   MS_PER_DAY,
+  PRODUCT_POS_LIMITS,
   RUNTIME_CONFIG,
   TEXT_LIMITS,
   TIME_UNITS,
@@ -63,6 +64,35 @@ export function triggerHaptic(durationMs = UI_TIMERS.HAPTIC_TAP_MS) {
   if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
     navigator.vibrate(durationMs);
   }
+}
+
+/** Clamp and round relative shelf coordinate [0..1]. */
+export function formatPosCoord(rawValue) {
+  const num = Number(rawValue);
+  if (!Number.isFinite(num)) {
+    return PRODUCT_POS_LIMITS.DEFAULT_X;
+  }
+  const clamped = Math.min(PRODUCT_POS_LIMITS.MAX, Math.max(PRODUCT_POS_LIMITS.MIN, num));
+  return Math.round(clamped * PRODUCT_POS_LIMITS.PRECISION_SCALE) / PRODUCT_POS_LIMITS.PRECISION_SCALE;
+}
+
+/** Return Front or Back label for pos_y. */
+export function getProductRowLabel(posY) {
+  const safeY = Number.isFinite(Number(posY)) ? Number(posY) : PRODUCT_POS_LIMITS.DEFAULT_Y;
+  return safeY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD ? "Front" : "Back";
+}
+
+/** Return human-readable shelf slot label. */
+export function getProductSlotLabel(posX, posY) {
+  const safeX = Number.isFinite(Number(posX)) ? Number(posX) : PRODUCT_POS_LIMITS.DEFAULT_X;
+  const rowLabel = getProductRowLabel(posY);
+  let colLabel = "Center";
+  if (safeX < PRODUCT_POS_LIMITS.SLOT_LEFT_BOUND) {
+    colLabel = "Left";
+  } else if (safeX > PRODUCT_POS_LIMITS.SLOT_RIGHT_BOUND) {
+    colLabel = "Right";
+  }
+  return `${rowLabel} · ${colLabel}`;
 }
 
 function parseStrictIsoUtcMs(rawDate) {
@@ -227,7 +257,17 @@ export function validateStoreForm({ name, location, width, height }) {
 }
 
 /** Validate shelf form values against backend limits. */
-export function validateShelfForm({ shelfNumber, label, x, y, width, height, store }) {
+export function validateShelfForm({
+  shelfNumber,
+  label,
+  x,
+  y,
+  width,
+  height,
+  shape,
+  rotation,
+  store,
+}) {
   const limits = RUNTIME_CONFIG.shelf_limits;
   if (
     shelfNumber === null ||
@@ -250,6 +290,12 @@ export function validateShelfForm({ shelfNumber, label, x, y, width, height, sto
   if (basicErr) {
     return basicErr;
   }
+  if (shape !== undefined && !limits.shapes.includes(shape)) {
+    return `Shelf shape '${shape}' is not supported.`;
+  }
+  if (rotation !== undefined && !limits.rotations.includes(Number(rotation))) {
+    return "Shelf rotation must be 0, 90, 180, or 270.";
+  }
   if (!store) {
     return "Select a supermarket first.";
   }
@@ -258,6 +304,48 @@ export function validateShelfForm({ shelfNumber, label, x, y, width, height, sto
     shelfNumber: parsedNum,
     rect: { x: Number(x), y: Number(y), width: Number(width), height: Number(height) },
   });
+}
+
+/** Find closest free non-overlapping placement for a duplicated shelf. */
+export function findNearestFreeShelfRect(store, sourceShelf, step = RUNTIME_CONFIG.grid_snap_step_m) {
+  if (!store || !sourceShelf) {
+    return null;
+  }
+  const safeStep = step > 0 ? step : RUNTIME_CONFIG.grid_snap_step_m;
+  const w = sourceShelf.width;
+  const h = sourceShelf.height;
+  const candidates = [
+    { x: sourceShelf.x + w + safeStep, y: sourceShelf.y },
+    { x: sourceShelf.x + w, y: sourceShelf.y },
+    { x: sourceShelf.x, y: sourceShelf.y + h + safeStep },
+    { x: sourceShelf.x, y: sourceShelf.y + h },
+    { x: sourceShelf.x - w - safeStep, y: sourceShelf.y },
+    { x: sourceShelf.x - w, y: sourceShelf.y },
+    { x: sourceShelf.x, y: sourceShelf.y - h - safeStep },
+    { x: sourceShelf.x, y: sourceShelf.y - h },
+  ];
+
+  for (const pos of candidates) {
+    const rect = {
+      x: snapToGrid(pos.x, safeStep),
+      y: snapToGrid(pos.y, safeStep),
+      width: w,
+      height: h,
+    };
+    if (validateShelfInStore({ store, shelfNumber: -1, rect }) === null) {
+      return rect;
+    }
+  }
+
+  for (let y = 0; y <= store.height - h + FLOAT_TOLERANCE; y = snapToGrid(y + safeStep, safeStep)) {
+    for (let x = 0; x <= store.width - w + FLOAT_TOLERANCE; x = snapToGrid(x + safeStep, safeStep)) {
+      const rect = { x, y, width: w, height: h };
+      if (validateShelfInStore({ store, shelfNumber: -1, rect }) === null) {
+        return rect;
+      }
+    }
+  }
+  return null;
 }
 
 /** Check shelf bounds and overlap inside store. */
@@ -312,7 +400,7 @@ export function validateLoginForm({ username, password }) {
 }
 
 /** Validate product payload against backend schema limits. */
-export function validateProductForm({ name, barcode, expirationDate, shelfNumber }) {
+export function validateProductForm({ name, barcode, expirationDate, shelfNumber, posX, posY }) {
   const nameErr = validateTextField(name, "Product name", TEXT_LIMITS.MIN_TEXT, TEXT_LIMITS.MAX_NAME);
   if (nameErr) {
     return nameErr;
@@ -336,6 +424,19 @@ export function validateProductForm({ name, barcode, expirationDate, shelfNumber
   const { min_number: minShelf, max_number: maxShelf } = RUNTIME_CONFIG.shelf_limits;
   if (!Number.isInteger(parsedShelf) || parsedShelf < minShelf || parsedShelf > maxShelf) {
     return `Shelf number must be between ${minShelf} and ${maxShelf}.`;
+  }
+
+  if (posX !== undefined) {
+    const errX = validateRange(posX, "Horizontal position", PRODUCT_POS_LIMITS.MIN, PRODUCT_POS_LIMITS.MAX);
+    if (errX) {
+      return errX;
+    }
+  }
+  if (posY !== undefined) {
+    const errY = validateRange(posY, "Row depth", PRODUCT_POS_LIMITS.MIN, PRODUCT_POS_LIMITS.MAX);
+    if (errY) {
+      return errY;
+    }
   }
   return null;
 }
