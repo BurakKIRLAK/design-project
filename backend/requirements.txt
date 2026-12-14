@@ -1,1 +1,6 @@
-# Runtime dependencies (added in Phase 2+)
+fastapi>=0.115,<1.0
+uvicorn>=0.32,<1.0
+aiosqlite>=0.20,<1.0
+bcrypt>=4.2,<6.0
+PyJWT>=2.9,<3.0
+python-dotenv>=1.0,<2.0

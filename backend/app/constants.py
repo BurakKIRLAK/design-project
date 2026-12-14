@@ -57,3 +57,64 @@ ERR_SHELF_MISMATCH = "Product shelf number {product_shelf} does not match shelf 
 ERR_SHELF_NOT_EMPTY = "Remove products before deleting shelf {shelf_number}."
 ERR_STORE_TOO_SMALL = "Store size cannot exclude existing shelf {shelf_number}."
 ERR_ITEM_NOT_FOUND = "{item} '{identifier}' was not found."
+
+API_V1_PREFIX = "/api/v1"
+APP_VERSION = "0.2.0"
+ENV_PRODUCTION = "production"
+ENV_DEVELOPMENT = "development"
+
+HEADER_AUTHORIZATION = "Authorization"
+HEADER_DEMO_SESSION = "X-Demo-Session"
+TOKEN_TYPE_BEARER = "bearer"
+CORS_ALLOW_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+CORS_ALLOW_HEADERS = ("Content-Type", HEADER_AUTHORIZATION, HEADER_DEMO_SESSION)
+
+JWT_ALGORITHM = "HS256"
+MIN_JWT_SECRET_LENGTH = 32
+DEFAULT_JWT_EXPIRE_MINUTES = 1440
+DEV_FALLBACK_JWT_SECRET = "dev-only-insecure-secret-change-in-production-32bytes"
+
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_BYTES = 72
+BCRYPT_ROUNDS = 12
+
+DEMO_MAX_EDITS = 25
+DEMO_TTL_SECONDS = 7200
+DEMO_MAX_ACTIVE_SESSIONS = 200
+
+SQLITE_BUSY_TIMEOUT_MS = 5000
+SQLITE_MEMORY_PATH = ":memory:"
+DEFAULT_SQLITE_DB_PATH = "data/supermarket.db"
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5500",
+    "http://127.0.0.1:5500",
+)
+
+LOG_FORMAT = "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+LOG_MAX_BYTES = 5_242_880
+LOG_BACKUP_COUNT = 3
+DEFAULT_LOG_LEVEL = "INFO"
+
+ERR_CODE_VALIDATION = "validation_error"
+ERR_CODE_BOUNDARY = "boundary_error"
+ERR_CODE_CONFLICT = "conflict_error"
+ERR_CODE_NOT_FOUND = "not_found"
+ERR_CODE_UNAUTHORIZED = "unauthorized"
+ERR_CODE_FORBIDDEN = "forbidden"
+ERR_CODE_HTTP = "http_error"
+ERR_CODE_INTERNAL = "internal_error"
+
+ERR_INVALID_PASSWORD = "Password must be 8 to 72 UTF-8 bytes."
+ERR_INVALID_CREDENTIALS = "Invalid username or password."
+ERR_UNAUTHORIZED = "Authentication credentials are required."
+ERR_TOKEN_EXPIRED = "Authentication token has expired."
+ERR_INVALID_TOKEN = "Authentication token is invalid."
+ERR_FORBIDDEN = "You do not have permission for this action."
+ERR_DUPLICATE_USERNAME = "Username '{username}' already exists."
+ERR_MISSING_JWT_SECRET = "JWT_SECRET must be at least 32 characters in production."
+ERR_MISSING_SEED_PASSWORD = "SEED_MANAGER_PASSWORD must be configured before seeding."
+ERR_VALIDATION_FAILED = "Request validation failed."
+ERR_INTERNAL_SERVER = "An unexpected server error occurred."

@@ -1,0 +1,244 @@
+"""Centralized API request and response schemas."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+
+from app.constants import (
+    MAX_ID_LENGTH,
+    MAX_LABEL_LENGTH,
+    MAX_LOCATION_LENGTH,
+    MAX_NAME_LENGTH,
+    MAX_PASSWORD_BYTES,
+    MAX_SHELF_HEIGHT_M,
+    MAX_SHELF_NUMBER,
+    MAX_SHELF_WIDTH_M,
+    MAX_STORE_HEIGHT_M,
+    MAX_STORE_WIDTH_M,
+    MAX_USERNAME_LENGTH,
+    MIN_PASSWORD_LENGTH,
+    MIN_SHELF_HEIGHT_M,
+    MIN_SHELF_NUMBER,
+    MIN_SHELF_WIDTH_M,
+    MIN_STORE_HEIGHT_M,
+    MIN_STORE_WIDTH_M,
+    MIN_TEXT_LENGTH,
+    MIN_USERNAME_LENGTH,
+    TOKEN_TYPE_BEARER,
+)
+from app.utils import normalize_barcode, parse_iso_date
+
+StrictIsoDate = Annotated[date, BeforeValidator(parse_iso_date)]
+NormalizedBarcode = Annotated[str, BeforeValidator(normalize_barcode)]
+
+
+class ErrorDetail(BaseModel):
+    """Single field validation error."""
+
+    field: str
+    message: str
+
+
+class ErrorResponse(BaseModel):
+    """Standard JSON error payload."""
+
+    code: str
+    message: str
+    details: list[ErrorDetail] | None = None
+
+
+class HealthResponse(BaseModel):
+    """Service health check payload."""
+
+    status: str
+    version: str
+
+
+class DemoStatusResponse(BaseModel):
+    """Demo session usage metadata."""
+
+    is_demo: bool
+    remaining_edits: int
+    max_edits: int
+    expires_in_seconds: int
+
+
+class StoreLimitsSchema(BaseModel):
+    """Store floor size bounds."""
+
+    min_width_m: float
+    max_width_m: float
+    min_height_m: float
+    max_height_m: float
+
+
+class ShelfLimitsSchema(BaseModel):
+    """Shelf size and number bounds."""
+
+    min_width_m: float
+    max_width_m: float
+    min_height_m: float
+    max_height_m: float
+    min_number: int
+    max_number: int
+
+
+class BarcodeLimitsSchema(BaseModel):
+    """Barcode length bounds."""
+
+    min_length: int
+    max_length: int
+
+
+class DemoLimitsSchema(BaseModel):
+    """Demo mode capacity limits."""
+
+    max_edits: int
+    ttl_seconds: int
+
+
+class ConfigResponse(BaseModel):
+    """Shared frontend-backend configuration contract."""
+
+    api_version: str
+    coordinate_unit: str
+    grid_snap_step_m: float
+    allow_shelf_overlap: bool
+    expiry_warning_days: int
+    store_limits: StoreLimitsSchema
+    shelf_limits: ShelfLimitsSchema
+    barcode_limits: BarcodeLimitsSchema
+    demo_limits: DemoLimitsSchema
+
+
+class DimensionsSchema(BaseModel):
+    """2D store floor dimensions."""
+
+    width: float = Field(ge=MIN_STORE_WIDTH_M, le=MAX_STORE_WIDTH_M)
+    height: float = Field(ge=MIN_STORE_HEIGHT_M, le=MAX_STORE_HEIGHT_M)
+
+
+class FloorRectSchema(BaseModel):
+    """2D shelf floor rectangle."""
+
+    x: float = Field(ge=0.0, le=MAX_STORE_WIDTH_M)
+    y: float = Field(ge=0.0, le=MAX_STORE_HEIGHT_M)
+    width: float = Field(ge=MIN_SHELF_WIDTH_M, le=MAX_SHELF_WIDTH_M)
+    height: float = Field(ge=MIN_SHELF_HEIGHT_M, le=MAX_SHELF_HEIGHT_M)
+
+
+class SupermarketCreate(BaseModel):
+    """Create supermarket request payload."""
+
+    name: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_NAME_LENGTH)
+    location: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_LOCATION_LENGTH)
+    size: DimensionsSchema
+
+
+class SupermarketUpdate(BaseModel):
+    """Update supermarket request payload."""
+
+    name: str | None = Field(default=None, min_length=MIN_TEXT_LENGTH, max_length=MAX_NAME_LENGTH)
+    location: str | None = Field(
+        default=None, min_length=MIN_TEXT_LENGTH, max_length=MAX_LOCATION_LENGTH
+    )
+    size: DimensionsSchema | None = None
+
+
+class SupermarketResponse(BaseModel):
+    """Supermarket API response payload."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    supermarket_id: str
+    name: str
+    location: str
+    width: float
+    height: float
+    shelves: list[ShelfResponse] = Field(default_factory=list)
+
+
+class ShelfCreate(BaseModel):
+    """Create shelf request payload."""
+
+    shelf_number: int = Field(ge=MIN_SHELF_NUMBER, le=MAX_SHELF_NUMBER)
+    label: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_LABEL_LENGTH)
+    rect: FloorRectSchema
+
+
+class ShelfUpdate(BaseModel):
+    """Update shelf request payload."""
+
+    label: str | None = Field(default=None, min_length=MIN_TEXT_LENGTH, max_length=MAX_LABEL_LENGTH)
+    rect: FloorRectSchema | None = None
+
+
+class ShelfResponse(BaseModel):
+    """Shelf API response payload."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    shelf_number: int
+    label: str
+    x: float
+    y: float
+    width: float
+    height: float
+    products: list[ProductResponse] = Field(default_factory=list)
+
+
+class ProductCreate(BaseModel):
+    """Create product request payload."""
+
+    name: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_NAME_LENGTH)
+    barcode: NormalizedBarcode
+    expiration_date: StrictIsoDate
+    shelf_number: int = Field(ge=MIN_SHELF_NUMBER, le=MAX_SHELF_NUMBER)
+
+
+class ProductUpdate(BaseModel):
+    """Update product request payload."""
+
+    name: str | None = Field(default=None, min_length=MIN_TEXT_LENGTH, max_length=MAX_NAME_LENGTH)
+    barcode: NormalizedBarcode | None = None
+    expiration_date: StrictIsoDate | None = None
+    shelf_number: int | None = Field(default=None, ge=MIN_SHELF_NUMBER, le=MAX_SHELF_NUMBER)
+
+
+class ProductResponse(BaseModel):
+    """Product API response payload."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    product_id: str = Field(max_length=MAX_ID_LENGTH)
+    name: str
+    barcode: str
+    expiration_date: date
+    shelf_number: int
+
+
+class LoginRequest(BaseModel):
+    """Manager login credentials payload."""
+
+    username: str = Field(min_length=MIN_USERNAME_LENGTH, max_length=MAX_USERNAME_LENGTH)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_BYTES)
+
+
+class UserResponse(BaseModel):
+    """Authenticated user profile payload."""
+
+    user_id: str
+    username: str
+    role: str
+
+
+class TokenResponse(BaseModel):
+    """JWT access token response."""
+
+    access_token: str
+    token_type: str = TOKEN_TYPE_BEARER
+    expires_in_seconds: int
+    user: UserResponse

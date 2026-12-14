@@ -29,5 +29,17 @@ class ShelfNotEmptyError(DomainError):
     """Attempted removal of populated shelf."""
 
 
+class DuplicateUsernameError(DomainError):
+    """Duplicate account username."""
+
+
+class AuthenticationError(DomainError):
+    """Invalid or expired credentials."""
+
+
+class AuthorizationError(DomainError):
+    """Insufficient role or ownership."""
+
+
 class ItemNotFoundError(LookupError):
     """Requested domain entity missing."""
