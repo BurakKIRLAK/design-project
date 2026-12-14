@@ -1,0 +1,28 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: supermarket-catalog-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SQLITE_DB_PATH: /app/data/supermarket.db
+      LOG_FILE_PATH: /app/logs/backend.log
+    ports:
+      - "${API_BIND_HOST:-127.0.0.1}:${API_PORT:-8000}:8000"
+    volumes:
+      - supermarket_data:/app/data
+      - supermarket_logs:/app/logs
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  supermarket_data:
+  supermarket_logs:

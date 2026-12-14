@@ -84,7 +84,7 @@
 - [ ] Containerize the Python backend with **Docker**: create a lightweight `Dockerfile` (based on `python:3.12-slim`, `--no-cache-dir`, non-root user), a `.dockerignore`, and a `docker-compose.yml` running `uvicorn` with `--workers 1`, `.env` config, `/health` check, and a **persistent Docker volume** for the SQLite database file so container rebuilds never lose data.
 - [ ] Deploy the Dockerized backend on the 1GB RAM server and verify low RAM/disk usage and persistent SQLite data across container restarts.
 - [ ] Host the responsive frontend on Vercel with a free `.vercel.app` domain and verify cross-origin `X-Demo-Session` and JWT auth on desktop and mobile Safari/Chrome.
-- [ ] Write `ARCHITECTURE.md` in short, clear B2 English containing the OOP UML class diagram (`Supermarket`, `Shelf`, `Product`, `User`), data flow (RAM Demo vs. SQLite DB), and API structure.
+- [x] Write `ARCHITECTURE.md` in short, clear B2 English containing the OOP UML class diagram (`Supermarket`, `Shelf`, `Product`, `User`), data flow (RAM Demo vs. SQLite DB), and API structure.
 - [ ] Write `README.md` in short, clear B2 English containing only project overview, quick Docker/local setup steps, live demo link, and screenshots (no duplicate architecture text).
 - [ ] Run a **Docs & Roadmap Sync Audit** to remove duplicated or outdated notes across `README.md`, `ARCHITECTURE.md`, and `ROADMAP.md`, remove broken file links, and mark `[x]` only on 100% working, tested tasks.
 ```

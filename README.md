@@ -1,198 +1,74 @@
-<!--
-═══════════════════════════════════════════════════════════════════════════
-AI INSTRUCTIONS — read before filling this template:
+# Supermarket Catalog & 2D Floor Map
 
-1. Replace every [BRACKETED_PLACEHOLDER] with real content verified from the codebase.
-2. Delete sections, table rows, and badges that do not apply:
-   - No Docker Hub image → remove Docker Pulls badge.
-   - No GitHub Releases binaries → remove Total / Linux / macOS / Windows download badges.
-   - No screenshots, GIFs, or demo images found in the repo (e.g. docs/screenshots/, assets/) → remove the Screenshots section. Do NOT invent image paths.
-   - Simple script/library → remove Architecture section if redundant.
-   - CLI, C app, algorithm benchmark, or dataset repo → delete API/Port/Database lines and adapt Quick Start / Usage / Development commands (e.g., gcc, go build, pytest, npm) instead of forcing `make`.
-3. Keep ONLY the Usage subsection(s) that match the project (API, CLI, or Library).
-4. Never leave empty `]()` links on static badges; use `![Alt](url)` for non-clickable badges.
-5. Do NOT leave "TBD" in the final public README. Either ask/verify the missing detail or remove the unfinished line/section.
-6. Verify that a `LICENSE` file actually exists in the repo before linking to `(LICENSE)`.
-7. Remove all <!-- HTML comments -->, including this block, from the final output.
-8. Keep the tone factual, concise, and engineering-focused. No marketing fluff.
-9. Preserve markdown structure cleanly (headings, tables, fenced code blocks).
-═══════════════════════════════════════════════════════════════════════════
--->
-
-# [PROJECT_NAME]
-
-> [TAGLINE — one sentence, max 120 characters. What does it do and for whom?]
-
-[![License](https://img.shields.io/badge/License-[LICENSE_TYPE]-blue.svg)](LICENSE)
-![Language](https://img.shields.io/badge/[PRIMARY_LANGUAGE]-[VERSION]-informational)
-![Status](https://img.shields.io/badge/status-[STATUS]-brightgreen)
-[![CI](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/actions/workflows/[WORKFLOW_FILE]/badge.svg)](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/actions/workflows/[WORKFLOW_FILE])
-[![Release](https://img.shields.io/github/v/release/[GITHUB_USERNAME]/[REPO_NAME])](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/releases)
-
-[![Stars](https://img.shields.io/github/stars/[GITHUB_USERNAME]/[REPO_NAME]?style=flat)](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/stargazers)
-[![Forks](https://img.shields.io/github/forks/[GITHUB_USERNAME]/[REPO_NAME]?style=flat)](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/network/members)
-[![Pull Requests](https://img.shields.io/github/issues-pr/[GITHUB_USERNAME]/[REPO_NAME]?label=PRs%20open)](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/pulls)
-[![Closed PRs](https://img.shields.io/github/issues-pr-closed/[GITHUB_USERNAME]/[REPO_NAME]?label=PRs%20closed)](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/pulls?q=is%3Apr+is%3Aclosed)
-[![Docker Pulls](https://img.shields.io/docker/pulls/[DOCKER_USERNAME]/[IMAGE_NAME])](https://hub.docker.com/r/[DOCKER_USERNAME]/[IMAGE_NAME])
-
-[![Total Downloads](https://img.shields.io/github/downloads/[GITHUB_USERNAME]/[REPO_NAME]/total?label=total%20downloads)](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/releases)
-[![Linux Downloads](https://img.shields.io/github/downloads/[GITHUB_USERNAME]/[REPO_NAME]/latest/[LINUX_ASSET_NAME]?label=linux%20downloads)](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/releases)
-[![macOS Downloads](https://img.shields.io/github/downloads/[GITHUB_USERNAME]/[REPO_NAME]/latest/[MACOS_ASSET_NAME]?label=macos%20downloads)](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/releases)
-[![Windows Downloads](https://img.shields.io/github/downloads/[GITHUB_USERNAME]/[REPO_NAME]/latest/[WINDOWS_ASSET_NAME]?label=windows%20downloads)](https://github.com/[GITHUB_USERNAME]/[REPO_NAME]/releases)
-
----
+Responsive 2D supermarket floor planner and inventory manager built with FastAPI, async SQLite, and Konva.js.
 
 ## Overview
 
-[OVERVIEW — 3-5 sentences. What problem does this solve? Why does it exist? What key engineering trade-offs or architectural choices make it effective?]
+Store managers can design 2D store layouts with grid-snapped shelves, manage products and barcodes, and spot expired or soon-to-expire stock directly on the floor map. Visitors can explore the app immediately in an isolated in-memory demo mode (25 edits, 2-hour TTL) or sign in as a seeded manager to persist stores in SQLite.
 
-## Screenshots
+* **Backend:** Python 3.12, FastAPI, `aiosqlite` (WAL mode), `bcrypt`, `PyJWT`
+* **Frontend:** Vanilla ES Modules, Konva.js 9, responsive `100dvh` mobile-first layout
+* **Architecture Details:** See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
-### [SCREENSHOT_1_TITLE]
+## Quick Start (Docker)
 
-![[SCREENSHOT_1_ALT]]([SCREENSHOT_1_PATH])
-
-### [SCREENSHOT_2_TITLE]
-
-![[SCREENSHOT_2_ALT]]([SCREENSHOT_2_PATH])
-
-## Architecture
-
-[ARCHITECTURE_SUMMARY — 2-3 sentences explaining component boundaries, data flow, or concurrency/storage model.]
-
-```text
-[Client / CLI] ──▶ [Core Service / Engine] ──▶ [Storage / External API]
-```
-
-## Features
-
-- **[FEATURE_NAME]** — [One line: what it does and why it matters]
-- **[FEATURE_NAME]** — [One line: what it does and why it matters]
-- **[FEATURE_NAME]** — [One line: what it does and why it matters]
-- **[FEATURE_NAME]** — [One line: what it does and why it matters]
-
-## Tech Stack
-
-| Layer | Technology |
-| --- | --- |
-| Language | [LANGUAGE + VERSION] |
-| Framework | [FRAMEWORK] |
-| Database | [DATABASE] |
-| Cache | [CACHE] |
-| Container | [CONTAINER_RUNTIME] |
-| Testing | [TEST_FRAMEWORK] |
-
-## Quick Start
-
-### Prerequisites
-
-- [PREREQUISITE_1 — e.g. Go 1.26+ or Python 3.12+]
-- [PREREQUISITE_2 — e.g. Docker / GCC]
-- [PREREQUISITE_3 — e.g. reta (optional)]
-
-### Installation
+1. Create `.env` from the template and set `APP_ENV=production`, a 32+ character `JWT_SECRET`, and `SEED_MANAGER_PASSWORD`:
 
 ```bash
-# Clone
-git clone https://github.com/[GITHUB_USERNAME]/[REPO_NAME].git
-cd [REPO_NAME]
-
-# Environment (omit if no .env is used)
 cp .env.example .env
-# Edit .env with your values (or run: reta init-env)
-
-# Build / Install dependencies
-[INSTALL_COMMAND — e.g. make install / go build ./... / gcc main.c -o app]
-
-# Run
-[START_COMMAND — e.g. make up / ./app]
 ```
 
-The service is now running at (omit for CLI / library / dataset repos):
-
-- API: <http://localhost:[PORT]>
-- Docs: <http://localhost:[PORT]/docs>
-- Database: `[DATABASE_URL]`
-
-## Configuration
-
-All configuration is managed via environment variables (see `.env.example`).
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `[VAR_NAME]` | [Description] | `[DEFAULT_OR_REQUIRED]` |
-| `[VAR_NAME]` | [Description] | `[DEFAULT_OR_REQUIRED]` |
-| `[VAR_NAME]` | [Description] | `[DEFAULT_OR_REQUIRED]` |
-
-## Usage
-
-### API
+2. Build and start the single-worker API container with persistent SQLite volume:
 
 ```bash
-curl -s http://localhost:[PORT]/[ENDPOINT]
-# [EXPECTED_RESPONSE]
+docker compose up -d --build
 ```
 
-### CLI
+3. Seed the manager account inside the running container:
 
 ```bash
-[CLI_COMMAND] [ARGS]
-# [EXPECTED_OUTPUT]
+docker compose exec api env PYTHONPATH=/app/backend python -m app.seed
 ```
 
-### Library
-
-```[LANGUAGE]
-[MINIMAL_WORKING_EXAMPLE — 5-10 lines]
-```
-
-## Project Structure
-
-```text
-[REPO_NAME]/
-├── [DIR_1]/                # [Description]
-├── [DIR_2]/                # [Description]
-├── [DIR_3]/                # [Description]
-├── .env.example            # Environment template
-├── Makefile                # Common tasks (run `make help`)
-└── README.md               # You are here
-```
-
-## Development
-
-Common workflow commands:
+4. Verify health and shared config:
 
 ```bash
-make up              # Start the stack
-make down            # Stop the stack
-make logs            # Stream logs
-make test            # Run tests
-make lint            # Lint code
-make format          # Format code
+curl -fsS http://127.0.0.1:8000/health
 ```
 
-## Testing
+## Quick Start (Local Development)
+
+Requires Python 3.12+ and GNU Make.
 
 ```bash
-[TEST_COMMAND — e.g. make test / go test ./... / pytest]
-[COVERAGE_COMMAND — e.g. make test-cov / go test -cover ./...]
+cp .env.example .env
+# Set JWT_SECRET (or keep dev default) and SEED_MANAGER_PASSWORD in .env
+make setup
+make seed
+make dev
 ```
 
-## Deployment
+* Frontend: `http://localhost:3000`
+* Backend API: `http://127.0.0.1:8000`
+* API Docs: `http://127.0.0.1:8000/docs`
 
-[DEPLOYMENT_NOTES — Docker, binary releases, cloud provider, or local compilation instructions.]
+Run linters (`ruff`, `mypy`) and tests:
 
-## Roadmap
+```bash
+make check
+```
 
-- [x] [COMPLETED_ITEM]
-- [x] [COMPLETED_ITEM]
-- [ ] [PLANNED_ITEM]
-- [ ] [PLANNED_ITEM]
+## Deployment Notes (1 GB RAM VPS + Vercel)
 
-## License
+1. **Backend (1 GB RAM Server):**
+   * Run behind an HTTPS reverse proxy (Nginx or Caddy) forwarding to `127.0.0.1:8000`.
+   * Set `APP_ENV=production`, `TRUST_PROXY_HEADERS=true`, and add your Vercel origin to `CORS_ALLOWED_ORIGINS` in `.env`.
+   * Start with `docker compose up -d --build`; SQLite data persists in the `supermarket_data` Docker volume across container rebuilds.
+2. **Frontend (Vercel):**
+   * Update `PRODUCTION_API_BASE_URL` in `frontend/js/constants.js` to your HTTPS backend domain.
+   * Deploy the `frontend` directory as a static site on Vercel (Framework Preset: `Other`, Output Directory: `.`).
 
-[LICENSE_TYPE] License — see [LICENSE](LICENSE) for details.
+## Live Demo & Screenshots
 
-## Contact
-
-[CONTACT_INFO — email, LinkedIn, or "Open an issue in this repository."]
+* **Live Demo:** Pending Vercel and VPS deployment.
+* **Screenshots:** Pending final deployment capture.
