@@ -1,0 +1,636 @@
+/** Konva.js 2D store floor renderer and touch/mouse controller. */
+
+import { CANVAS_CONFIG, RUNTIME_CONFIG } from "./constants.js";
+import { snapToGrid } from "./helpers.js";
+
+function clamp(value, minVal, maxVal) {
+  return Math.min(maxVal, Math.max(minVal, value));
+}
+
+function getTouchDistance(touchA, touchB) {
+  return Math.hypot(touchB.clientX - touchA.clientX, touchB.clientY - touchA.clientY);
+}
+
+function getTouchCenter(touchA, touchB, containerRect) {
+  return {
+    x: (touchA.clientX + touchB.clientX) / 2 - containerRect.left,
+    y: (touchA.clientY + touchB.clientY) / 2 - containerRect.top,
+  };
+}
+
+/** Manage responsive Konva 2D floor map. */
+export class StoreMapCanvas {
+  constructor(container, callbacks = {}) {
+    if (typeof window.Konva === "undefined") {
+      throw new Error("Konva.js failed to load. Check network access and reload.");
+    }
+    this._container = container;
+    this._onSelectShelf = callbacks.onSelectShelf || (() => {});
+    this._onCommitShelfRect = callbacks.onCommitShelfRect || (() => {});
+
+    window.Konva.pixelRatio = Math.min(
+      window.devicePixelRatio || 1,
+      CANVAS_CONFIG.MAX_DEVICE_PIXEL_RATIO
+    );
+    window.Konva.dragDistance = CANVAS_CONFIG.DRAG_DISTANCE_PX;
+
+    this._store = null;
+    this._isEditMode = false;
+    this._selectedShelfNumber = null;
+    this._savingShelves = new Set();
+    this._shelfGroups = new Map();
+    this._pixelsPerMeter = 20;
+    this._layerOffset = { x: 0, y: 0 };
+    this._isPinching = false;
+    this._suppressNextDragEnd = false;
+    this._lastPinchDist = 0;
+    this._lastPinchCenter = null;
+
+    const width = Math.max(1, container.clientWidth);
+    const height = Math.max(1, container.clientHeight);
+    this._stage = new window.Konva.Stage({
+      container,
+      width,
+      height,
+      draggable: true,
+    });
+
+    // Separate non-interactive grid layer for fast pan/drag on mobile.
+    this._gridLayer = new window.Konva.Layer({ listening: false });
+    this._shelvesLayer = new window.Konva.Layer();
+    this._transformer = new window.Konva.Transformer({
+      rotateEnabled: false,
+      keepRatio: false,
+      ignoreStroke: true,
+      borderStroke: CANVAS_CONFIG.SHELF_SELECTED_STROKE,
+      anchorStroke: CANVAS_CONFIG.SHELF_SELECTED_STROKE,
+      anchorFill: "#ffffff",
+      anchorSize: 10,
+      boundBoxFunc: (oldBox, newBox) => this._boundTransformBox(oldBox, newBox),
+    });
+
+    this._shelvesLayer.add(this._transformer);
+    this._stage.add(this._gridLayer);
+    this._stage.add(this._shelvesLayer);
+
+    this._bindStageEvents();
+    this._bindResizeObserver();
+  }
+
+  /** Render supermarket floor and shelves. */
+  setStore(store) {
+    this._store = store;
+    this._selectedShelfNumber = null;
+    this._savingShelves.clear();
+    this._recomputeLayout();
+    this._drawGrid();
+    this._drawShelves();
+    this.resetZoom();
+  }
+
+  /** Toggle Edit Mode vs View Mode. */
+  setEditMode(isEditMode) {
+    this._isEditMode = Boolean(isEditMode);
+    this._syncEditCapabilities();
+  }
+
+  /** Highlight selected shelf or clear selection. */
+  selectShelf(shelfNumber) {
+    this._selectedShelfNumber = shelfNumber;
+    this._syncEditCapabilities();
+    this._syncShelfStyles();
+    this._shelvesLayer.batchDraw();
+  }
+
+  /** Lock or unlock shelf while API save runs. */
+  setShelfSaving(shelfNumber, isSaving) {
+    if (isSaving) {
+      this._savingShelves.add(shelfNumber);
+    } else {
+      this._savingShelves.delete(shelfNumber);
+    }
+    this._syncEditCapabilities();
+    this._syncShelfStyles();
+    this._shelvesLayer.batchDraw();
+  }
+
+  /** Reset pan and zoom to fit container. */
+  resetZoom() {
+    this._stage.scale({ x: 1, y: 1 });
+    this._stage.position({ x: 0, y: 0 });
+    this._stage.batchDraw();
+  }
+
+  /** Zoom around viewport center. */
+  zoomBy(factor) {
+    const oldScale = this._stage.scaleX();
+    const newScale = clamp(
+      oldScale * factor,
+      CANVAS_CONFIG.MIN_STAGE_SCALE,
+      CANVAS_CONFIG.MAX_STAGE_SCALE
+    );
+    const center = {
+      x: this._stage.width() / 2,
+      y: this._stage.height() / 2,
+    };
+    this._applyZoomAtPoint(newScale, center);
+  }
+
+  /** Destroy stage and resize observer. */
+  destroy() {
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+    }
+    this._stage.destroy();
+  }
+
+  _recomputeLayout() {
+    const stageW = Math.max(1, this._container.clientWidth);
+    const stageH = Math.max(1, this._container.clientHeight);
+    this._stage.size({ width: stageW, height: stageH });
+
+    if (!this._store) {
+      return;
+    }
+    const pad = CANVAS_CONFIG.CANVAS_PADDING_PX;
+    const availW = Math.max(CANVAS_CONFIG.MIN_DRAW_AREA_PX, stageW - pad * 2);
+    const availH = Math.max(CANVAS_CONFIG.MIN_DRAW_AREA_PX, stageH - pad * 2);
+    this._pixelsPerMeter = Math.min(availW / this._store.width, availH / this._store.height);
+
+    const floorW = this._store.width * this._pixelsPerMeter;
+    const floorH = this._store.height * this._pixelsPerMeter;
+    this._layerOffset = {
+      x: (stageW - floorW) / 2,
+      y: (stageH - floorH) / 2,
+    };
+    this._gridLayer.position(this._layerOffset);
+    this._shelvesLayer.position(this._layerOffset);
+  }
+
+  _drawGrid() {
+    this._gridLayer.destroyChildren();
+    if (!this._store) {
+      this._gridLayer.batchDraw();
+      return;
+    }
+
+    const ppm = this._pixelsPerMeter;
+    const floorW = this._store.width * ppm;
+    const floorH = this._store.height * ppm;
+    const stepM = Math.max(0.5, RUNTIME_CONFIG.grid_snap_step_m || 0.5);
+
+    this._gridLayer.add(
+      new window.Konva.Rect({
+        x: 0,
+        y: 0,
+        width: floorW,
+        height: floorH,
+        fill: CANVAS_CONFIG.GRID_BG_COLOR,
+        stroke: CANVAS_CONFIG.GRID_BORDER_COLOR,
+        strokeWidth: 2,
+      })
+    );
+
+    for (let xM = stepM; xM < this._store.width; xM = snapToGrid(xM + stepM, stepM)) {
+      const isMajor = Math.abs(xM - Math.round(xM)) < 1e-6;
+      const xPx = xM * ppm;
+      this._gridLayer.add(
+        new window.Konva.Line({
+          points: [xPx, 0, xPx, floorH],
+          stroke: isMajor ? CANVAS_CONFIG.GRID_MAJOR_COLOR : CANVAS_CONFIG.GRID_MINOR_COLOR,
+          strokeWidth: isMajor ? 1 : 0.6,
+        })
+      );
+      if (isMajor && ppm >= 14) {
+        this._gridLayer.add(
+          new window.Konva.Text({
+            x: xPx + 2,
+            y: 3,
+            text: `${Math.round(xM)}m`,
+            fontSize: 10,
+            fill: CANVAS_CONFIG.GRID_LABEL_COLOR,
+          })
+        );
+      }
+    }
+
+    for (let yM = stepM; yM < this._store.height; yM = snapToGrid(yM + stepM, stepM)) {
+      const isMajor = Math.abs(yM - Math.round(yM)) < 1e-6;
+      const yPx = yM * ppm;
+      this._gridLayer.add(
+        new window.Konva.Line({
+          points: [0, yPx, floorW, yPx],
+          stroke: isMajor ? CANVAS_CONFIG.GRID_MAJOR_COLOR : CANVAS_CONFIG.GRID_MINOR_COLOR,
+          strokeWidth: isMajor ? 1 : 0.6,
+        })
+      );
+      if (isMajor && ppm >= 14) {
+        this._gridLayer.add(
+          new window.Konva.Text({
+            x: 3,
+            y: yPx + 2,
+            text: `${Math.round(yM)}m`,
+            fontSize: 10,
+            fill: CANVAS_CONFIG.GRID_LABEL_COLOR,
+          })
+        );
+      }
+    }
+
+    this._gridLayer.batchDraw();
+  }
+
+  _drawShelves() {
+    for (const group of this._shelfGroups.values()) {
+      group.destroy();
+    }
+    this._shelfGroups.clear();
+    this._transformer.nodes([]);
+
+    if (!this._store) {
+      this._shelvesLayer.batchDraw();
+      return;
+    }
+
+    for (const shelf of this._store.shelves || []) {
+      const group = this._createShelfGroup(shelf);
+      this._shelfGroups.set(shelf.shelf_number, group);
+      this._shelvesLayer.add(group);
+    }
+
+    this._transformer.moveToTop();
+    this._syncEditCapabilities();
+    this._syncShelfStyles();
+    this._shelvesLayer.batchDraw();
+  }
+
+  _createShelfGroup(shelf) {
+    const ppm = this._pixelsPerMeter;
+    const widthPx = shelf.width * ppm;
+    const heightPx = shelf.height * ppm;
+
+    const group = new window.Konva.Group({
+      x: shelf.x * ppm,
+      y: shelf.y * ppm,
+      draggable: false,
+      dragBoundFunc: (pos) => this._boundShelfDrag(group, shelf, pos),
+    });
+
+    const rect = new window.Konva.Rect({
+      name: "shelf-rect",
+      x: 0,
+      y: 0,
+      width: widthPx,
+      height: heightPx,
+      fill: CANVAS_CONFIG.SHELF_FILL_COLOR,
+      stroke: CANVAS_CONFIG.SHELF_STROKE_COLOR,
+      strokeWidth: 1.5,
+      cornerRadius: 4,
+    });
+
+    const itemCount = (shelf.products || []).length;
+    const labelText = new window.Konva.Text({
+      name: "shelf-label",
+      x: 6,
+      y: 6,
+      width: Math.max(12, widthPx - 12),
+      height: Math.max(12, heightPx - 12),
+      text: `#${shelf.shelf_number} ${shelf.label}\n${itemCount} item${itemCount === 1 ? "" : "s"}`,
+      fontSize: 12,
+      fontStyle: "600",
+      fill: CANVAS_CONFIG.SHELF_TEXT_COLOR,
+      wrap: "word",
+      ellipsis: true,
+      listening: false,
+    });
+
+    group.add(rect);
+    group.add(labelText);
+
+    group.setAttr("shelfNumber", shelf.shelf_number);
+    group.setAttr("shelfRect", {
+      x: shelf.x,
+      y: shelf.y,
+      width: shelf.width,
+      height: shelf.height,
+    });
+
+    group.on("click tap", (evt) => {
+      evt.cancelBubble = true;
+      this._onSelectShelf(shelf.shelf_number);
+    });
+
+    group.on("dragstart", () => {
+      this._onSelectShelf(shelf.shelf_number);
+    });
+
+    group.on("dragend", () => {
+      if (this._suppressNextDragEnd) {
+        this._suppressNextDragEnd = false;
+        this._restoreShelfGroupGeometry(group, group.getAttr("shelfRect"));
+        return;
+      }
+      this._handleShelfGeometryCommit(group, shelf.shelf_number);
+    });
+
+    group.on("transformend", () => {
+      this._handleShelfGeometryCommit(group, shelf.shelf_number);
+    });
+
+    return group;
+  }
+
+  _handleShelfGeometryCommit(group, shelfNumber) {
+    if (!this._store) {
+      return;
+    }
+    const rectNode = group.findOne(".shelf-rect");
+    const labelNode = group.findOne(".shelf-label");
+    if (!rectNode || !labelNode) {
+      return;
+    }
+
+    const ppm = this._pixelsPerMeter;
+    const step = RUNTIME_CONFIG.grid_snap_step_m || 0.5;
+    const limits = RUNTIME_CONFIG.shelf_limits;
+    const prevRect = group.getAttr("shelfRect");
+
+    const rawW = (rectNode.width() * group.scaleX()) / ppm;
+    const rawH = (rectNode.height() * group.scaleY()) / ppm;
+    const nextW = clamp(snapToGrid(rawW, step), limits.min_width_m, limits.max_width_m);
+    const nextH = clamp(snapToGrid(rawH, step), limits.min_height_m, limits.max_height_m);
+
+    const rawX = group.x() / ppm;
+    const rawY = group.y() / ppm;
+    const nextX = clamp(snapToGrid(rawX, step), 0, Math.max(0, this._store.width - nextW));
+    const nextY = clamp(snapToGrid(rawY, step), 0, Math.max(0, this._store.height - nextH));
+
+    group.scale({ x: 1, y: 1 });
+    const nextRect = { x: nextX, y: nextY, width: nextW, height: nextH };
+    this._restoreShelfGroupGeometry(group, nextRect);
+
+    const unchanged =
+      Math.abs(nextRect.x - prevRect.x) < 1e-6 &&
+      Math.abs(nextRect.y - prevRect.y) < 1e-6 &&
+      Math.abs(nextRect.width - prevRect.width) < 1e-6 &&
+      Math.abs(nextRect.height - prevRect.height) < 1e-6;
+    if (unchanged) {
+      return;
+    }
+
+    this._onCommitShelfRect(shelfNumber, nextRect, prevRect);
+  }
+
+  _restoreShelfGroupGeometry(group, rect) {
+    const ppm = this._pixelsPerMeter;
+    const widthPx = rect.width * ppm;
+    const heightPx = rect.height * ppm;
+    group.position({ x: rect.x * ppm, y: rect.y * ppm });
+    group.scale({ x: 1, y: 1 });
+
+    const rectNode = group.findOne(".shelf-rect");
+    const labelNode = group.findOne(".shelf-label");
+    if (rectNode) {
+      rectNode.size({ width: widthPx, height: heightPx });
+    }
+    if (labelNode) {
+      labelNode.size({
+        width: Math.max(12, widthPx - 12),
+        height: Math.max(12, heightPx - 12),
+      });
+    }
+    this._transformer.forceUpdate();
+    this._shelvesLayer.batchDraw();
+  }
+
+  _boundShelfDrag(group, shelf, absPos) {
+    if (!this._store) {
+      return absPos;
+    }
+    const parent = group.getParent();
+    if (!parent) {
+      return absPos;
+    }
+    const parentTransform = parent.getAbsoluteTransform();
+    const local = parentTransform.copy().invert().point(absPos);
+    const ppm = this._pixelsPerMeter;
+    const step = RUNTIME_CONFIG.grid_snap_step_m || 0.5;
+    const currentRect = group.getAttr("shelfRect") || shelf;
+
+    const snappedX = snapToGrid(local.x / ppm, step);
+    const snappedY = snapToGrid(local.y / ppm, step);
+    const clampedX = clamp(snappedX, 0, Math.max(0, this._store.width - currentRect.width));
+    const clampedY = clamp(snappedY, 0, Math.max(0, this._store.height - currentRect.height));
+
+    return parentTransform.point({ x: clampedX * ppm, y: clampedY * ppm });
+  }
+
+  _boundTransformBox(oldBox, newBox) {
+    if (!this._store) {
+      return oldBox;
+    }
+    const layerTransform = this._shelvesLayer.getAbsoluteTransform();
+    const inv = layerTransform.copy().invert();
+    const topLeft = inv.point({ x: newBox.x, y: newBox.y });
+    const bottomRight = inv.point({
+      x: newBox.x + newBox.width,
+      y: newBox.y + newBox.height,
+    });
+
+    const ppm = this._pixelsPerMeter;
+    const x1 = topLeft.x / ppm;
+    const y1 = topLeft.y / ppm;
+    const x2 = bottomRight.x / ppm;
+    const y2 = bottomRight.y / ppm;
+    const widthM = x2 - x1;
+    const heightM = y2 - y1;
+
+    const limits = RUNTIME_CONFIG.shelf_limits;
+    const outOfBounds =
+      x1 < -1e-4 ||
+      y1 < -1e-4 ||
+      x2 > this._store.width + 1e-4 ||
+      y2 > this._store.height + 1e-4;
+    const invalidSize =
+      widthM < limits.min_width_m - 1e-4 ||
+      widthM > limits.max_width_m + 1e-4 ||
+      heightM < limits.min_height_m - 1e-4 ||
+      heightM > limits.max_height_m + 1e-4;
+
+    return outOfBounds || invalidSize ? oldBox : newBox;
+  }
+
+  _syncEditCapabilities() {
+    let attachedGroup = null;
+    for (const [shelfNumber, group] of this._shelfGroups.entries()) {
+      const isSaving = this._savingShelves.has(shelfNumber);
+      const canDrag = this._isEditMode && !isSaving && !this._isPinching;
+      group.draggable(canDrag);
+      if (shelfNumber === this._selectedShelfNumber && canDrag) {
+        attachedGroup = group;
+      }
+    }
+    this._transformer.nodes(attachedGroup ? [attachedGroup] : []);
+  }
+
+  _syncShelfStyles() {
+    for (const [shelfNumber, group] of this._shelfGroups.entries()) {
+      const rectNode = group.findOne(".shelf-rect");
+      if (!rectNode) {
+        continue;
+      }
+      const isSaving = this._savingShelves.has(shelfNumber);
+      const isSelected = shelfNumber === this._selectedShelfNumber;
+      if (isSaving) {
+        rectNode.fill(CANVAS_CONFIG.SHELF_SAVING_FILL);
+      } else if (isSelected) {
+        rectNode.fill(CANVAS_CONFIG.SHELF_SELECTED_FILL);
+      } else {
+        rectNode.fill(CANVAS_CONFIG.SHELF_FILL_COLOR);
+      }
+      rectNode.stroke(
+        isSelected ? CANVAS_CONFIG.SHELF_SELECTED_STROKE : CANVAS_CONFIG.SHELF_STROKE_COLOR
+      );
+      rectNode.strokeWidth(isSelected ? 2.5 : 1.5);
+    }
+  }
+
+  _applyZoomAtPoint(newScale, pointerPos) {
+    const oldScale = this._stage.scaleX();
+    const mousePointTo = {
+      x: (pointerPos.x - this._stage.x()) / oldScale,
+      y: (pointerPos.y - this._stage.y()) / oldScale,
+    };
+    this._stage.scale({ x: newScale, y: newScale });
+    this._stage.position({
+      x: pointerPos.x - mousePointTo.x * newScale,
+      y: pointerPos.y - mousePointTo.y * newScale,
+    });
+    this._stage.batchDraw();
+  }
+
+  _bindStageEvents() {
+    this._stage.on("click tap", (evt) => {
+      if (evt.target === this._stage) {
+        this._onSelectShelf(null);
+      }
+    });
+
+    this._stage.on("wheel", (evt) => {
+      evt.evt.preventDefault();
+      const pointer = this._stage.getPointerPosition();
+      if (!pointer) {
+        return;
+      }
+      const oldScale = this._stage.scaleX();
+      const direction = evt.evt.deltaY > 0 ? -1 : 1;
+      const factor =
+        direction > 0 ? CANVAS_CONFIG.ZOOM_STEP_FACTOR : 1 / CANVAS_CONFIG.ZOOM_STEP_FACTOR;
+      const newScale = clamp(
+        oldScale * factor,
+        CANVAS_CONFIG.MIN_STAGE_SCALE,
+        CANVAS_CONFIG.MAX_STAGE_SCALE
+      );
+      this._applyZoomAtPoint(newScale, pointer);
+    });
+
+    const contentEl = this._stage.content;
+    contentEl.addEventListener(
+      "touchstart",
+      (evt) => {
+        if (evt.touches.length < 2) {
+          return;
+        }
+        evt.preventDefault();
+        this._enterPinchMode(evt.touches[0], evt.touches[1]);
+      },
+      { passive: false }
+    );
+
+    contentEl.addEventListener(
+      "touchmove",
+      (evt) => {
+        if (!this._isPinching || evt.touches.length < 2) {
+          return;
+        }
+        evt.preventDefault();
+        this._handlePinchMove(evt.touches[0], evt.touches[1]);
+      },
+      { passive: false }
+    );
+
+    const endPinch = (evt) => {
+      if (this._isPinching && evt.touches.length < 2) {
+        this._isPinching = false;
+        this._lastPinchCenter = null;
+        this._lastPinchDist = 0;
+        this._stage.draggable(true);
+        this._syncEditCapabilities();
+      }
+    };
+    contentEl.addEventListener("touchend", endPinch);
+    contentEl.addEventListener("touchcancel", endPinch);
+  }
+
+  _enterPinchMode(touchA, touchB) {
+    this._isPinching = true;
+    this._stage.draggable(false);
+    if (this._stage.isDragging()) {
+      this._stage.stopDrag();
+    }
+    // Cancel active shelf drag without triggering an API update.
+    for (const group of this._shelfGroups.values()) {
+      if (group.isDragging()) {
+        this._suppressNextDragEnd = true;
+        group.stopDrag();
+      }
+    }
+    this._syncEditCapabilities();
+    const bounds = this._container.getBoundingClientRect();
+    this._lastPinchDist = getTouchDistance(touchA, touchB);
+    this._lastPinchCenter = getTouchCenter(touchA, touchB, bounds);
+  }
+
+  _handlePinchMove(touchA, touchB) {
+    const bounds = this._container.getBoundingClientRect();
+    const center = getTouchCenter(touchA, touchB, bounds);
+    const dist = getTouchDistance(touchA, touchB);
+    if (!this._lastPinchCenter || this._lastPinchDist <= 0) {
+      this._lastPinchDist = dist;
+      this._lastPinchCenter = center;
+      return;
+    }
+
+    const oldScale = this._stage.scaleX();
+    const newScale = clamp(
+      oldScale * (dist / this._lastPinchDist),
+      CANVAS_CONFIG.MIN_STAGE_SCALE,
+      CANVAS_CONFIG.MAX_STAGE_SCALE
+    );
+    const pointTo = {
+      x: (this._lastPinchCenter.x - this._stage.x()) / oldScale,
+      y: (this._lastPinchCenter.y - this._stage.y()) / oldScale,
+    };
+    this._stage.scale({ x: newScale, y: newScale });
+    this._stage.position({
+      x: center.x - pointTo.x * newScale,
+      y: center.y - pointTo.y * newScale,
+    });
+    this._stage.batchDraw();
+
+    this._lastPinchDist = dist;
+    this._lastPinchCenter = center;
+  }
+
+  _bindResizeObserver() {
+    if (typeof window.ResizeObserver === "undefined") {
+      return;
+    }
+    this._resizeObserver = new window.ResizeObserver(() => {
+      this._recomputeLayout();
+      this._drawGrid();
+      this._drawShelves();
+    });
+    this._resizeObserver.observe(this._container);
+  }
+}

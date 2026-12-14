@@ -41,12 +41,24 @@ class UserRepository:
             row = await cursor.fetchone()
         return None if row is None else _row_to_user(row)
 
-    async def get_by_id(self, user_id: str) -> User | None:
-        """Find user by primary ID."""
+    async def get_spec_by_id(self, user_id: str) -> UserSpec | None:
+        """Fetch raw user record by ID."""
         query = "SELECT user_id, username, hashed_password, role FROM users WHERE user_id = ?"
         async with self._db.connection() as conn, conn.execute(query, (user_id,)) as cursor:
             row = await cursor.fetchone()
-        return None if row is None else _row_to_user(row)
+        if row is None:
+            return None
+        return UserSpec(
+            user_id=str(row["user_id"]),
+            username=str(row["username"]),
+            hashed_password=str(row["hashed_password"]),
+            role=str(row["role"]),
+        )
+
+    async def get_by_id(self, user_id: str) -> User | None:
+        """Find user by primary ID."""
+        spec = await self.get_spec_by_id(user_id)
+        return None if spec is None else User(spec)
 
     async def create_user(self, user: User) -> User:
         """Insert validated user account."""

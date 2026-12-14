@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>Supermarket Catalog &amp; 2D Floor Map</title>
+    <link rel="stylesheet" href="./css/styles.css" />
+    <script
+      src="https://unpkg.com/konva@9.3.18/konva.min.js"
+      defer
+    ></script>
+    <script type="module" src="./js/ui.js"></script>
+  </head>
+  <body>
+    <div id="app-shell" class="app-shell">
+      <header class="top-bar">
+        <div class="brand-group">
+          <h1 class="brand-title">Floor Map</h1>
+          <span id="store-meta-pill" class="meta-pill">--</span>
+        </div>
+
+        <div class="top-controls">
+          <label class="sr-only" for="store-switcher">Active Supermarket</label>
+          <select id="store-switcher" class="store-select" aria-label="Select supermarket">
+            <option value="">Loading stores...</option>
+          </select>
+
+          <button id="btn-new-store" type="button" class="btn btn-secondary">
+            New Store
+          </button>
+
+          <button id="btn-auth-action" type="button" class="btn btn-secondary">
+            Sign In
+          </button>
+        </div>
+
+        <div class="status-group">
+          <span id="user-badge" class="user-badge" hidden></span>
+          <button
+            id="demo-badge"
+            type="button"
+            class="demo-badge"
+            title="Demo session usage"
+            hidden
+          >
+            Demo: --
+          </button>
+        </div>
+      </header>
+
+      <div id="alert-banner" class="alert-banner" role="alert" hidden>
+        <span id="alert-message" class="alert-message"></span>
+        <button
+          id="btn-alert-close"
+          type="button"
+          class="btn-close-inline"
+          aria-label="Dismiss alert"
+        >
+          &times;
+        </button>
+      </div>
+
+      <main class="workspace">
+        <section class="map-panel" aria-label="2D Store Floor Map">
+          <div id="map-stage-container" class="map-stage-container"></div>
+          <div id="map-empty-state" class="map-empty-state" hidden>
+            <p id="map-empty-text"></p>
+          </div>
+          <div id="map-saving-pill" class="map-saving-pill" hidden>Saving...</div>
+        </section>
+
+        <aside
+          id="shelf-inspector"
+          class="shelf-inspector"
+          aria-label="Selected Shelf Editor"
+          hidden
+        >
+          <div class="inspector-header">
+            <h2 id="inspector-title" class="inspector-title">Shelf</h2>
+            <button
+              id="btn-inspector-close"
+              type="button"
+              class="btn-close-inline"
+              aria-label="Close shelf editor"
+            >
+              &times;
+            </button>
+          </div>
+
+          <form id="shelf-edit-form" class="inspector-form" novalidate>
+            <div class="field-group">
+              <label for="edit-shelf-label">Label</label>
+              <input id="edit-shelf-label" name="label" type="text" required />
+            </div>
+
+            <div class="field-grid">
+              <div class="field-group">
+                <label for="edit-shelf-x">X (m)</label>
+                <input id="edit-shelf-x" name="x" type="number" step="0.5" min="0" required />
+              </div>
+              <div class="field-group">
+                <label for="edit-shelf-y">Y (m)</label>
+                <input id="edit-shelf-y" name="y" type="number" step="0.5" min="0" required />
+              </div>
+              <div class="field-group">
+                <label for="edit-shelf-w">Width (m)</label>
+                <input id="edit-shelf-w" name="width" type="number" step="0.5" min="0.5" required />
+              </div>
+              <div class="field-group">
+                <label for="edit-shelf-h">Height (m)</label>
+                <input id="edit-shelf-h" name="height" type="number" step="0.5" min="0.5" required />
+              </div>
+            </div>
+
+            <p id="inspector-readonly-hint" class="hint-text" hidden>
+              Switch to Edit Mode to modify or move this shelf.
+            </p>
+
+            <div class="inspector-actions">
+              <button id="btn-save-shelf" type="submit" class="btn btn-primary">
+                Save Shelf
+              </button>
+              <button id="btn-delete-shelf" type="button" class="btn btn-danger">
+                Delete Shelf
+              </button>
+            </div>
+          </form>
+        </aside>
+      </main>
+
+      <footer class="thumb-bar" aria-label="Floor Controls">
+        <button id="btn-mode-toggle" type="button" class="btn btn-toggle">
+          View Mode
+        </button>
+
+        <button id="btn-add-shelf" type="button" class="btn btn-primary">
+          + Add Shelf
+        </button>
+
+        <div class="zoom-controls">
+          <button id="btn-zoom-out" type="button" class="btn btn-icon" aria-label="Zoom out">
+            &minus;
+          </button>
+          <button id="btn-zoom-reset" type="button" class="btn btn-secondary">
+            Reset Zoom
+          </button>
+          <button id="btn-zoom-in" type="button" class="btn btn-icon" aria-label="Zoom in">
+            +
+          </button>
+        </div>
+      </footer>
+    </div>
+
+    <!-- New Supermarket Modal -->
+    <div id="modal-new-store" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>New Supermarket</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-new-store">&times;</button>
+        </div>
+        <form id="form-new-store" class="modal-form" novalidate>
+          <div class="field-group">
+            <label for="new-store-name">Store Name</label>
+            <input id="new-store-name" name="name" type="text" placeholder="FreshMart Downtown" required />
+          </div>
+          <div class="field-group">
+            <label for="new-store-location">Location</label>
+            <input id="new-store-location" name="location" type="text" placeholder="Istanbul - Besiktas" required />
+          </div>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="new-store-width">Width (m)</label>
+              <input id="new-store-width" name="width" type="number" step="0.5" value="20" required />
+            </div>
+            <div class="field-group">
+              <label for="new-store-height">Height (m)</label>
+              <input id="new-store-height" name="height" type="number" step="0.5" value="14" required />
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-new-store">
+              Cancel
+            </button>
+            <button id="btn-submit-store" type="submit" class="btn btn-primary">
+              Create Store
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Add Shelf Modal -->
+    <div id="modal-add-shelf" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Add Shelf</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-add-shelf">&times;</button>
+        </div>
+        <form id="form-add-shelf" class="modal-form" novalidate>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="add-shelf-number">Shelf #</label>
+              <input id="add-shelf-number" name="shelf_number" type="number" step="1" min="1" required />
+            </div>
+            <div class="field-group">
+              <label for="add-shelf-label">Label</label>
+              <input id="add-shelf-label" name="label" type="text" placeholder="Produce" required />
+            </div>
+          </div>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="add-shelf-x">X (m)</label>
+              <input id="add-shelf-x" name="x" type="number" step="0.5" min="0" value="0" required />
+            </div>
+            <div class="field-group">
+              <label for="add-shelf-y">Y (m)</label>
+              <input id="add-shelf-y" name="y" type="number" step="0.5" min="0" value="0" required />
+            </div>
+            <div class="field-group">
+              <label for="add-shelf-w">Width (m)</label>
+              <input id="add-shelf-w" name="width" type="number" step="0.5" min="0.5" value="3" required />
+            </div>
+            <div class="field-group">
+              <label for="add-shelf-h">Height (m)</label>
+              <input id="add-shelf-h" name="height" type="number" step="0.5" min="0.5" value="1.5" required />
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-add-shelf">
+              Cancel
+            </button>
+            <button id="btn-submit-shelf" type="submit" class="btn btn-primary">
+              Add Shelf
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Manager Login Modal -->
+    <div id="modal-login" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Manager Sign In</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-login">&times;</button>
+        </div>
+        <p class="modal-note">
+          Demo edits stay in temporary memory. Sign in with a seeded manager account
+          (created via <code>python -m app.seed</code>) to save stores permanently.
+        </p>
+        <form id="form-login" class="modal-form" novalidate>
+          <div class="field-group">
+            <label for="login-username">Username</label>
+            <input id="login-username" name="username" type="text" autocomplete="username" required />
+          </div>
+          <div class="field-group">
+            <label for="login-password">Password</label>
+            <input
+              id="login-password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-login">
+              Cancel
+            </button>
+            <button id="btn-submit-login" type="submit" class="btn btn-primary">
+              Sign In
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Demo Expired / Limit Modal -->
+    <div id="modal-demo-limit" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="demo-limit-title">Demo Session Ended</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-demo-limit">&times;</button>
+        </div>
+        <p id="demo-limit-body" class="modal-note"></p>
+        <div class="modal-actions">
+          <button id="btn-demo-signin" type="button" class="btn btn-secondary">
+            Sign In
+          </button>
+          <button id="btn-demo-restart" type="button" class="btn btn-primary">
+            Restart Demo
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confirm Action Modal -->
+    <div id="modal-confirm" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="confirm-title">Confirm Action</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-confirm">&times;</button>
+        </div>
+        <p id="confirm-body" class="modal-note"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-confirm">
+            Cancel
+          </button>
+          <button id="btn-confirm-accept" type="button" class="btn btn-danger">
+            Confirm
+          </button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

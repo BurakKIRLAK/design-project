@@ -68,7 +68,12 @@ include $(RETA_BASE)
 TEST_CMD ?= $(if $(wildcard tests/run.sh),bash tests/run.sh,pytest)
 VENV_DIR ?= .venv
 PYTHON ?= python3
-VENV_PIP := $(if $(filter Windows_NT,$(OS)),$(VENV_DIR)/Scripts/pip,$(VENV_DIR)/bin/pip)
+VENV_BIN := $(if $(filter Windows_NT,$(OS)),$(VENV_DIR)/Scripts,$(VENV_DIR)/bin)
+VENV_PIP := $(VENV_BIN)/pip
+VENV_PYTHON := $(VENV_BIN)/python
+VENV_UVICORN := $(VENV_BIN)/uvicorn
+API_PORT ?= 8000
+WEB_PORT ?= 3000
 
 # === Setup ===
 
@@ -83,3 +88,36 @@ setup:  ## Create .venv and install dev dependencies
 	@$(VENV_PIP) install -r backend/requirements-dev.txt
 	@echo "Setup complete. Activate with: source $(VENV_DIR)/bin/activate"
 	@$(NEXT)
+
+# === Run ===
+
+api:  ## Run FastAPI backend with reload (single worker)
+	@if [ ! -x "$(VENV_UVICORN)" ]; then \
+		echo "Missing $(VENV_UVICORN). Run 'make setup' first."; \
+		exit 1; \
+	fi
+	@$(VENV_UVICORN) app.main:app --app-dir backend --workers 1 --reload --host 127.0.0.1 --port $(API_PORT)
+
+web:  ## Serve static frontend on http://localhost:$(WEB_PORT)
+	@echo "Frontend running at http://localhost:$(WEB_PORT)"
+	@$(PYTHON) -m http.server $(WEB_PORT) --directory frontend
+
+dev:  ## Run backend API and frontend web server together
+	@if [ ! -x "$(VENV_UVICORN)" ]; then \
+		echo "Missing $(VENV_UVICORN). Run 'make setup' first."; \
+		exit 1; \
+	fi
+	@echo "Starting API (http://localhost:$(API_PORT)) and Web (http://localhost:$(WEB_PORT))..."
+	@$(VENV_UVICORN) app.main:app --app-dir backend --workers 1 --reload --host 127.0.0.1 --port $(API_PORT) & \
+	API_PID=$$!; \
+	trap "kill $$API_PID 2>/dev/null || true" INT TERM EXIT; \
+	$(PYTHON) -m http.server $(WEB_PORT) --directory frontend
+
+# === Database ===
+
+seed:  ## Create or update initial manager account from .env
+	@if [ ! -x "$(VENV_PYTHON)" ]; then \
+		echo "Missing $(VENV_PYTHON). Run 'make setup' first."; \
+		exit 1; \
+	fi
+	@PYTHONPATH=backend $(VENV_PYTHON) -m app.seed

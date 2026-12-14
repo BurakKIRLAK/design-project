@@ -1,0 +1,199 @@
+/** Shared frontend formatting, DOM, and validation helpers. */
+
+import { ALERT_TYPES, RUNTIME_CONFIG, TEXT_LIMITS, UI_TIMERS } from "./constants.js";
+
+const FLOAT_TOLERANCE = 1e-9;
+let alertHideTimer = null;
+
+/** Format date input as strict YYYY-MM-DD. */
+export function formatDate(input) {
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+    return input.trim();
+  }
+  const parsed = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(parsed.getTime())) {
+    return "";
+  }
+  const year = String(parsed.getFullYear());
+  const month = String(parsed.getMonth() + 1).padStart(2, "0");
+  const day = String(parsed.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/** Format remaining TTL seconds for badge. */
+export function formatDurationShort(totalSeconds) {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  if (safe < 60) {
+    return "<1m";
+  }
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  if (hours > 0 && minutes === 0) {
+    return `${hours}h`;
+  }
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`;
+  }
+  return `${minutes}m`;
+}
+
+/** Snap coordinate value to grid step. */
+export function snapToGrid(value, step = RUNTIME_CONFIG.grid_snap_step_m) {
+  if (!(step > 0)) {
+    return value;
+  }
+  return Math.round(Math.round(value / step) * step * 1e6) / 1e6;
+}
+
+/** Display global status alert safely. */
+export function showAlert(message, type = ALERT_TYPES.INFO) {
+  const banner = document.getElementById("alert-banner");
+  const textNode = document.getElementById("alert-message");
+  if (!banner || !textNode) {
+    return;
+  }
+  textNode.textContent = String(message ?? "");
+  banner.className = `alert-banner ${type}`;
+  banner.hidden = false;
+
+  if (alertHideTimer !== null) {
+    window.clearTimeout(alertHideTimer);
+  }
+  alertHideTimer = window.setTimeout(() => {
+    hideAlert();
+  }, UI_TIMERS.ALERT_AUTO_HIDE_MS);
+}
+
+/** Hide global status alert. */
+export function hideAlert() {
+  const banner = document.getElementById("alert-banner");
+  if (banner) {
+    banner.hidden = true;
+  }
+  if (alertHideTimer !== null) {
+    window.clearTimeout(alertHideTimer);
+    alertHideTimer = null;
+  }
+}
+
+/** Lock controls while async request runs. */
+export function setLoading(isLoading, elements = []) {
+  for (const element of elements) {
+    if (!element) {
+      continue;
+    }
+    element.disabled = Boolean(isLoading);
+    element.setAttribute("aria-busy", isLoading ? "true" : "false");
+  }
+}
+
+function validateTextField(rawValue, fieldLabel, minLen, maxLen) {
+  const cleaned = typeof rawValue === "string" ? rawValue.trim() : "";
+  if (!cleaned) {
+    return `${fieldLabel} cannot be empty.`;
+  }
+  if (cleaned.length < minLen || cleaned.length > maxLen) {
+    return `${fieldLabel} length must be between ${minLen} and ${maxLen}.`;
+  }
+  return null;
+}
+
+function validateRange(rawValue, fieldLabel, minVal, maxVal) {
+  const num = Number(rawValue);
+  if (!Number.isFinite(num)) {
+    return `${fieldLabel} must be a finite number.`;
+  }
+  if (num < minVal || num > maxVal) {
+    return `${fieldLabel} must be between ${minVal} and ${maxVal}.`;
+  }
+  return null;
+}
+
+/** Validate new supermarket input against backend limits. */
+export function validateStoreForm({ name, location, width, height }) {
+  const limits = RUNTIME_CONFIG.store_limits;
+  return (
+    validateTextField(name, "Store name", TEXT_LIMITS.MIN_TEXT, TEXT_LIMITS.MAX_NAME) ||
+    validateTextField(location, "Location", TEXT_LIMITS.MIN_TEXT, TEXT_LIMITS.MAX_LOCATION) ||
+    validateRange(width, "Width", limits.min_width_m, limits.max_width_m) ||
+    validateRange(height, "Height", limits.min_height_m, limits.max_height_m)
+  );
+}
+
+/** Validate shelf form values against backend limits. */
+export function validateShelfForm({ shelfNumber, label, x, y, width, height, store }) {
+  const limits = RUNTIME_CONFIG.shelf_limits;
+  const parsedNum = Number(shelfNumber);
+  if (!Number.isInteger(parsedNum)) {
+    return "Shelf number must be a whole integer.";
+  }
+  const basicErr =
+    validateRange(parsedNum, "Shelf number", limits.min_number, limits.max_number) ||
+    validateTextField(label, "Label", TEXT_LIMITS.MIN_TEXT, TEXT_LIMITS.MAX_LABEL) ||
+    validateRange(x, "X", 0, RUNTIME_CONFIG.store_limits.max_width_m) ||
+    validateRange(y, "Y", 0, RUNTIME_CONFIG.store_limits.max_height_m) ||
+    validateRange(width, "Width", limits.min_width_m, limits.max_width_m) ||
+    validateRange(height, "Height", limits.min_height_m, limits.max_height_m);
+  if (basicErr) {
+    return basicErr;
+  }
+  if (!store) {
+    return "Select a supermarket first.";
+  }
+  return validateShelfInStore({
+    store,
+    shelfNumber: parsedNum,
+    rect: { x: Number(x), y: Number(y), width: Number(width), height: Number(height) },
+  });
+}
+
+/** Check shelf bounds and overlap inside store. */
+export function validateShelfInStore({ store, shelfNumber, rect }) {
+  if (
+    rect.x < -FLOAT_TOLERANCE ||
+    rect.y < -FLOAT_TOLERANCE ||
+    rect.x + rect.width > store.width + FLOAT_TOLERANCE ||
+    rect.y + rect.height > store.height + FLOAT_TOLERANCE
+  ) {
+    return `Shelf ${shelfNumber} exceeds store boundaries (${store.width}m × ${store.height}m).`;
+  }
+  if (RUNTIME_CONFIG.allow_shelf_overlap) {
+    return null;
+  }
+  for (const other of store.shelves || []) {
+    if (other.shelf_number === shelfNumber) {
+      continue;
+    }
+    const separatedX =
+      rect.x + rect.width <= other.x + FLOAT_TOLERANCE ||
+      other.x + other.width <= rect.x + FLOAT_TOLERANCE;
+    const separatedY =
+      rect.y + rect.height <= other.y + FLOAT_TOLERANCE ||
+      other.y + other.height <= rect.y + FLOAT_TOLERANCE;
+    if (!(separatedX || separatedY)) {
+      return `Shelf ${shelfNumber} overlaps shelf ${other.shelf_number}.`;
+    }
+  }
+  return null;
+}
+
+/** Validate login form matching backend schema bounds. */
+export function validateLoginForm({ username, password }) {
+  const userErr = validateTextField(
+    username,
+    "Username",
+    TEXT_LIMITS.MIN_USERNAME,
+    TEXT_LIMITS.MAX_USERNAME
+  );
+  if (userErr) {
+    return userErr;
+  }
+  if (typeof password !== "string" || password.length < TEXT_LIMITS.MIN_PASSWORD) {
+    return `Password must be at least ${TEXT_LIMITS.MIN_PASSWORD} characters.`;
+  }
+  const byteLength = new TextEncoder().encode(password).length;
+  if (byteLength > TEXT_LIMITS.MAX_PASSWORD_BYTES) {
+    return `Password must not exceed ${TEXT_LIMITS.MAX_PASSWORD_BYTES} UTF-8 bytes.`;
+  }
+  return null;
+}

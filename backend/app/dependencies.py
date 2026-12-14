@@ -160,12 +160,12 @@ async def get_current_user(
         raise AuthenticationError(ERR_UNAUTHORIZED)
 
     claims = decode_access_token(credentials.credentials, settings)
-    user = await user_repo.get_by_id(claims.user_id)
-    if user is None:
+    spec = await user_repo.get_spec_by_id(claims.user_id)
+    if spec is None:
         raise AuthenticationError(ERR_UNAUTHORIZED)
-    if user.role not in VALID_USER_ROLES:
+    if spec.role not in VALID_USER_ROLES:
         raise AuthorizationError(ERR_FORBIDDEN)
-    return user
+    return User(spec)
 
 
 async def get_current_actor(

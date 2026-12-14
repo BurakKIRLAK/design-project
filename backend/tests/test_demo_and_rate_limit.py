@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from datetime import date
 
 from app.constants import DEMO_MAX_EDITS
 from app.exceptions import (
@@ -75,7 +76,7 @@ class TestDemoAndRateLimit(unittest.IsolatedAsyncioTestCase):
                 payload = ProductCreate(
                     name=f"Concurrent Item {index}",
                     barcode=f"86909990{index:04d}",
-                    expiration_date="2027-06-01",
+                    expiration_date=date(2027, 6, 1),
                     shelf_number=1,
                 )
                 try:

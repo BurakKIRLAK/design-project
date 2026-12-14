@@ -44,22 +44,22 @@
 - [x] Write API and service tests (using FastAPI `TestClient` and mocked/in-memory SQLite storage) covering auth errors, expired tokens, duplicate barcodes within the same store vs. across different stores/sessions, non-empty shelf deletion errors, exact `25/25` demo limits, expired session cleanup (`410`), and simultaneous edit requests.
 
 ## Phase 3: Mobile-Friendly 2D Store Map (Frontend)
-- [ ] Build a portrait-first responsive layout using CSS Flexbox/Grid, dynamic height (`100dvh`), and phone Safe Area margins (`env(safe-area-inset-*)`) so notches and virtual keyboards never break the screen.
-- [ ] Clamp layout and panel sizes with shared `max-width` limits (e.g., `1280px` main container, clamped side panels) so the UI shrinks smoothly on small phones and never stretches too wide on big monitors.
-- [ ] Split frontend JavaScript into small, single-purpose ES modules (`constants.js`, `api.js`, `canvas.js`, `ui.js`, `helpers.js`), detect `API_BASE_URL` cleanly in `constants.js` via `window.location.hostname` (local dev vs. production backend URL, since static JS has no build-time `.env`), and load shared limits from the backend `/config` endpoint.
-- [ ] Build one central `apiRequest()` helper in `api.js` that attaches `Authorization` or `X-Demo-Session` (stored in `localStorage`), handles expired demo (`410`) cleanly, and uses the exact same JSON field names, `YYYY-MM-DD` date format, error codes, and demo-status structure as backend `schemas.py`.
-- [ ] Put shared frontend utilities (`formatDate`, `showAlert`, `setLoading`, and client-side validation matching backend rules) in `helpers.js` so every screen and popup uses the same behavior.
-- [ ] Add a top bar with a Supermarket Switcher, a "New Supermarket" button (X-Y size, name, location), and a Login button (showing seeded demo-manager instructions if applicable).
-- [ ] Add a **Demo Limit badge in the top-right corner** (for example: `Demo: 20/25 edits left · 2h`) that updates after each change.
-- [ ] Show a clear message when the demo limit is reached or expired, giving options to restart the demo or sign in.
-- [ ] Build a 2D store map using **Konva.js** with a grid matching the selected supermarket's X-Y size, `touch-action: none`, and capped high-DPI scaling (`devicePixelRatio` max `2`) so shapes and text stay sharp across phones and monitors.
-- [ ] Keep map rendering fast on phones: draw the static floor grid on a separate non-interactive `Konva.Layer` (`listening: false`) so moving or zooming shelves does not redraw the background every frame.
-- [ ] Scale the map cleanly using flexible anchors and container sizes so X-Y coordinates fit accurately on mobile phones, tablets, and desktop monitors.
-- [ ] Separate two-finger pinch-zoom/pan gestures from single-finger shelf dragging so mobile users never move a shelf while zooming.
-- [ ] Keep main mobile action buttons (Add Shelf, Edit/View switch, Zoom Reset) at the bottom within easy thumb reach on portrait phones, and keep mouse/keyboard controls in sync on desktop.
-- [ ] Let users add, drag, and resize rectangular shelves on the map (with grid snapping and boundary limits, plus number boxes for easy editing on mobile).
-- [ ] Keep sync smooth and prevent ghost items: send API updates only when dragging or resizing ends, temporarily lock `draggable` on that shelf while its save request is running, show a saving indicator, and cleanly revert to its stored previous coordinates if the request fails.
-- [ ] Prevent spam-click bugs: lock action buttons while an API request is running so fast double-taps do not create duplicate shelves or products.
+- [x] Build a portrait-first responsive layout using CSS Flexbox/Grid, dynamic height (`100dvh`), and phone Safe Area margins (`env(safe-area-inset-*)`) so notches and virtual keyboards never break the screen.
+- [x] Clamp layout and panel sizes with shared `max-width` limits (e.g., `1280px` main container, clamped side panels) so the UI shrinks smoothly on small phones and never stretches too wide on big monitors.
+- [x] Split frontend JavaScript into small, single-purpose ES modules (`constants.js`, `api.js`, `canvas.js`, `ui.js`, `helpers.js`), detect `API_BASE_URL` cleanly in `constants.js` via `window.location.hostname` (local dev vs. production backend URL, since static JS has no build-time `.env`), and load shared limits from the backend `/config` endpoint.
+- [x] Build one central `apiRequest()` helper in `api.js` that attaches `Authorization` or `X-Demo-Session` (stored in `localStorage`), handles expired demo (`410`) cleanly, and uses the exact same JSON field names, `YYYY-MM-DD` date format, error codes, and demo-status structure as backend `schemas.py`.
+- [x] Put shared frontend utilities (`formatDate`, `showAlert`, `setLoading`, and client-side validation matching backend rules) in `helpers.js` so every screen and popup uses the same behavior.
+- [x] Add a top bar with a Supermarket Switcher, a "New Supermarket" button (X-Y size, name, location), and a Login button (showing seeded demo-manager instructions if applicable).
+- [x] Add a **Demo Limit badge in the top-right corner** (for example: `Demo: 20/25 edits left · 2h`) that updates after each change.
+- [x] Show a clear message when the demo limit is reached or expired, giving options to restart the demo or sign in.
+- [x] Build a 2D store map using **Konva.js** with a grid matching the selected supermarket's X-Y size, `touch-action: none`, and capped high-DPI scaling (`devicePixelRatio` max `2`) so shapes and text stay sharp across phones and monitors.
+- [x] Keep map rendering fast on phones: draw the static floor grid on a separate non-interactive `Konva.Layer` (`listening: false`) so moving or zooming shelves does not redraw the background every frame.
+- [x] Scale the map cleanly using flexible anchors and container sizes so X-Y coordinates fit accurately on mobile phones, tablets, and desktop monitors.
+- [x] Separate two-finger pinch-zoom/pan gestures from single-finger shelf dragging so mobile users never move a shelf while zooming.
+- [x] Keep main mobile action buttons (Add Shelf, Edit/View switch, Zoom Reset) at the bottom within easy thumb reach on portrait phones, and keep mouse/keyboard controls in sync on desktop.
+- [x] Let users add, drag, and resize rectangular shelves on the map (with grid snapping and boundary limits, plus number boxes for easy editing on mobile).
+- [x] Keep sync smooth and prevent ghost items: send API updates only when dragging or resizing ends, temporarily lock `draggable` on that shelf while its save request is running, show a saving indicator, and cleanly revert to its stored previous coordinates if the request fails.
+- [x] Prevent spam-click bugs: lock action buttons while an API request is running so fast double-taps do not create duplicate shelves or products.
 - [ ] Add an "Edit Mode / View Mode" switch so mobile users do not drag shelves by mistake.
 - [ ] Put an easy-to-tap button (at least 44x44px on mobile) on each shelf to open its product list without triggering a drag (configure `Konva.dragDistance` around `8–10px` and stop event bubbling with `cancelBubble = true`).
 - [ ] Build a clamped side panel (desktop) and Safe-Area bottom drawer (mobile) with proper focus handling inside open popups to view, add, edit, and remove products on that shelf.
