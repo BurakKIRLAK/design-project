@@ -44,7 +44,6 @@ import {
   applyServerConfig,
 } from "./constants.js";
 import {
-  clamp,
   findNearestFreeShelfRect,
   formatDate,
   formatDurationShort,
@@ -64,6 +63,8 @@ import {
   validateShelfInStore,
   validateStoreForm,
 } from "./helpers.js";
+import { ShelfMinimapController } from "./minimap.js";
+import { ProductSearchController } from "./search.js";
 
 const FOCUSABLE_SELECTOR = [
   "button:not([disabled])",
@@ -96,9 +97,9 @@ const state = {
 };
 
 let mapCanvas = null;
+let minimapController = null;
+let searchController = null;
 let demoTickTimer = null;
-let searchDebounceTimer = null;
-let searchAbortController = null;
 let nudgeCommitTimer = null;
 let nudgeOriginSnapshot = null;
 
@@ -442,127 +443,6 @@ function setDrawerTab(tabName) {
   getEl("tab-panel-layout").hidden = isProducts;
 }
 
-function computeBoardPosition(clientX, clientY) {
-  const board = getEl("shelf-minimap-board");
-  const rect = board.getBoundingClientRect();
-  const rawX = (clientX - rect.left) / Math.max(1, rect.width);
-  const rawY = (clientY - rect.top) / Math.max(1, rect.height);
-  return {
-    posX: formatPosCoord(
-      clamp(rawX, PRODUCT_POS_LIMITS.PIN_CLAMP_MIN, PRODUCT_POS_LIMITS.PIN_CLAMP_MAX)
-    ),
-    posY: formatPosCoord(
-      clamp(rawY, PRODUCT_POS_LIMITS.PIN_CLAMP_MIN, PRODUCT_POS_LIMITS.PIN_CLAMP_MAX)
-    ),
-  };
-}
-
-function renderShelfMinimap(shelf) {
-  const pinsEl = getEl("shelf-minimap-pins");
-  const statusEl = getEl("minimap-status");
-  const swapBtn = getEl("btn-swap-front-back");
-  const products = shelf.products || [];
-
-  pinsEl.textContent = "";
-  swapBtn.disabled = state.isActionLocked || products.length === 0;
-
-  if (products.length === 0) {
-    statusEl.textContent = "No items on this shelf yet. Add one to place it on the map.";
-    return;
-  }
-
-  const hasSelected = products.some((item) => item.product_id === state.selectedProductId);
-  if (!hasSelected) {
-    state.selectedProductId = products[0].product_id;
-  }
-
-  products.forEach((product, idx) => {
-    const { posX, posY } = getProductCoords(product);
-    const expiryInfo = getProductExpiryInfo(product.expiration_date);
-    const pin = document.createElement("button");
-    pin.type = "button";
-    pin.className = `minimap-pin ${getExpiryCssClass(expiryInfo.status)}`;
-    if (product.product_id === state.selectedProductId) {
-      pin.classList.add("is-selected");
-    }
-    pin.style.left = `${posX * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
-    pin.style.top = `${posY * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
-    pin.textContent = String(idx + 1);
-    pin.setAttribute("aria-label", `${product.name} (${getProductSlotLabel(posX, posY)})`);
-    pin.title = `${product.name} · ${getProductSlotLabel(posX, posY)}`;
-    pin.disabled = state.isActionLocked;
-
-    bindPinPointerDrag(pin, shelf, product);
-    pinsEl.appendChild(pin);
-  });
-
-  const selected = products.find((item) => item.product_id === state.selectedProductId);
-  if (selected) {
-    const { posX: sx, posY: sy } = getProductCoords(selected);
-    statusEl.textContent = `Selected: ${selected.name} · ${getProductSlotLabel(sx, sy)} (${sx}, ${sy})`;
-  }
-}
-
-function bindPinPointerDrag(pin, shelf, product) {
-  let startClientX = 0;
-  let startClientY = 0;
-  let hasMoved = false;
-  let { posX: latestX, posY: latestY } = getProductCoords(product);
-  const origX = latestX;
-  const origY = latestY;
-
-  pin.addEventListener("pointerdown", (evt) => {
-    if (state.isActionLocked) {
-      return;
-    }
-    evt.stopPropagation();
-    startClientX = evt.clientX;
-    startClientY = evt.clientY;
-    hasMoved = false;
-    state.selectedProductId = product.product_id;
-    pin.setPointerCapture(evt.pointerId);
-  });
-
-  pin.addEventListener("pointermove", (evt) => {
-    if (!pin.hasPointerCapture(evt.pointerId)) {
-      return;
-    }
-    const dist = Math.hypot(evt.clientX - startClientX, evt.clientY - startClientY);
-    if (dist > UI_TIMERS.MINIMAP_DRAG_THRESHOLD_PX) {
-      hasMoved = true;
-    }
-    if (!hasMoved) {
-      return;
-    }
-    const next = computeBoardPosition(evt.clientX, evt.clientY);
-    latestX = next.posX;
-    latestY = next.posY;
-    pin.style.left = `${latestX * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
-    pin.style.top = `${latestY * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
-    getEl("minimap-status").textContent =
-      `Moving: ${product.name} · ${getProductSlotLabel(latestX, latestY)} (${latestX}, ${latestY})`;
-  });
-
-  const finishDrag = async (evt) => {
-    if (!pin.hasPointerCapture(evt.pointerId)) {
-      return;
-    }
-    pin.releasePointerCapture(evt.pointerId);
-    if (!hasMoved) {
-      renderShelfProducts(shelf);
-      return;
-    }
-    await commitProductPosition(shelf, product, latestX, latestY, origX, origY);
-  };
-
-  pin.addEventListener("pointerup", finishDrag);
-  pin.addEventListener("pointercancel", () => {
-    pin.style.left = `${origX * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
-    pin.style.top = `${origY * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
-    renderShelfMinimap(shelf);
-  });
-}
-
 async function commitProductPosition(shelf, product, nextX, nextY, prevX, prevY) {
   const store = getActiveStore();
   if (!store) {
@@ -585,7 +465,9 @@ async function commitProductPosition(shelf, product, nextX, nextY, prevX, prevY)
     } catch (err) {
       product.pos_x = prevX;
       product.pos_y = prevY;
-      renderShelfMinimap(shelf);
+      if (minimapController) {
+        minimapController.render(shelf);
+      }
       showAlert(err.message || "Could not update product position.", ALERT_TYPES.ERROR);
     }
   });
@@ -604,7 +486,9 @@ function renderShelfProducts(shelf) {
   const addBtn = getEl("btn-open-add-product");
   const allProducts = shelf.products || [];
 
-  renderShelfMinimap(shelf);
+  if (minimapController) {
+    minimapController.render(shelf);
+  }
   renderFilterPills();
 
   const frontCount = allProducts.filter((item) => isFrontRow(item.pos_y)).length;
@@ -780,7 +664,9 @@ function selectShelfOnMap(shelfNumber, { tab = null, focusDrawer = false } = {})
 }
 
 function selectActiveStore(storeId) {
-  clearSearchState();
+  if (searchController) {
+    searchController.clear();
+  }
   clearPendingNudgeTimer();
   state.activeStoreId = storeId;
   state.selectedShelfNumber = null;
@@ -1267,134 +1153,57 @@ function requestDeleteProduct(product) {
   });
 }
 
-function clearSearchState() {
-  if (searchDebounceTimer !== null) {
-    window.clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = null;
-  }
-  if (searchAbortController) {
-    searchAbortController.abort();
-    searchAbortController = null;
-  }
-  const input = getEl("product-search-input");
-  if (input) {
-    input.value = "";
-  }
-  getEl("btn-search-clear").hidden = true;
-  getEl("search-loading-pill").hidden = true;
-  getEl("search-results-panel").hidden = true;
-  getEl("search-results-panel").textContent = "";
-  if (mapCanvas) {
-    mapCanvas.setHighlightedShelves([]);
-  }
-}
-
-function renderSearchResults(products, query) {
-  const panel = getEl("search-results-panel");
-  panel.textContent = "";
-
-  if (!query) {
-    panel.hidden = true;
-    return;
-  }
-  if (products.length === 0) {
-    const emptyMsg = document.createElement("div");
-    emptyMsg.className = "hint-text";
-    emptyMsg.textContent = `No products matching '${query}'.`;
-    panel.appendChild(emptyMsg);
-    panel.hidden = false;
-    return;
-  }
-
-  for (const product of products) {
-    const info = getProductExpiryInfo(product.expiration_date);
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "search-result-item";
-
-    const left = document.createElement("div");
-    const title = document.createElement("div");
-    title.className = "search-result-title";
-    title.textContent = product.name;
-
-    const meta = document.createElement("div");
-    meta.className = "search-result-meta";
-    meta.textContent = `Shelf #${product.shelf_number} · ${product.barcode}`;
-    left.appendChild(title);
-    left.appendChild(meta);
-
-    const badge = document.createElement("span");
-    badge.className = `expiry-pill ${getExpiryCssClass(info.status)}`;
-    badge.textContent = info.label;
-
-    btn.appendChild(left);
-    btn.appendChild(badge);
-    btn.addEventListener("click", () => {
-      triggerHaptic();
-      panel.hidden = true;
-      state.selectedProductId = product.product_id;
-      selectShelfOnMap(product.shelf_number, { tab: DRAWER_TABS.PRODUCTS, focusDrawer: true });
-    });
-
-    panel.appendChild(btn);
-  }
-  panel.hidden = false;
-}
-
-function handleSearchInput(rawQuery) {
-  const trimmed = rawQuery.trim();
-  getEl("btn-search-clear").hidden = rawQuery.length === 0;
-
-  if (searchDebounceTimer !== null) {
-    window.clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = null;
-  }
-  if (searchAbortController) {
-    searchAbortController.abort();
-    searchAbortController = null;
-  }
-
-  const store = getActiveStore();
-  if (!trimmed || !store) {
-    getEl("search-loading-pill").hidden = true;
-    getEl("search-results-panel").hidden = true;
-    if (mapCanvas) {
-      mapCanvas.setHighlightedShelves([]);
+function initControllers() {
+  minimapController = new ShelfMinimapController(
+    {
+      boardEl: getEl("shelf-minimap-board"),
+      pinsEl: getEl("shelf-minimap-pins"),
+      statusEl: getEl("minimap-status"),
+      swapBtnEl: getEl("btn-swap-front-back"),
+    },
+    {
+      getSelectedShelf,
+      getSelectedProductId: () => state.selectedProductId,
+      isLocked: () => state.isActionLocked,
+      onSelectProduct: (productId, { rerenderList }) => {
+        state.selectedProductId = productId;
+        if (rerenderList) {
+          const shelf = getSelectedShelf();
+          if (shelf) {
+            renderShelfProducts(shelf);
+          }
+        }
+      },
+      onCommitPosition: commitProductPosition,
+      onSwapFrontBack: handleSwapFrontBack,
     }
-    return;
-  }
+  );
 
-  searchDebounceTimer = window.setTimeout(async () => {
-    const controller = new AbortController();
-    searchAbortController = controller;
-    getEl("search-loading-pill").hidden = false;
-
-    try {
-      const response = await searchProducts(store.supermarket_id, trimmed, {
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) {
-        return;
-      }
-      applyDemoStatusFromPayload(response);
-      const matchedProducts = response.products || [];
-      const shelfNumbers = matchedProducts.map((item) => item.shelf_number);
-      if (mapCanvas) {
-        mapCanvas.setHighlightedShelves(shelfNumbers);
-      }
-      renderSearchResults(matchedProducts, trimmed);
-    } catch (err) {
-      if (err && err.name === "AbortError") {
-        return;
-      }
-      showAlert(err.message || "Search failed.", ALERT_TYPES.ERROR);
-    } finally {
-      if (searchAbortController === controller) {
-        getEl("search-loading-pill").hidden = true;
-        searchAbortController = null;
-      }
+  searchController = new ProductSearchController(
+    {
+      wrapperEl: document.querySelector(".search-wrapper"),
+      inputEl: getEl("product-search-input"),
+      clearBtnEl: getEl("btn-search-clear"),
+      loadingPillEl: getEl("search-loading-pill"),
+      resultsPanelEl: getEl("search-results-panel"),
+    },
+    {
+      getActiveStore,
+      fetchProducts: searchProducts,
+      onResultsHighlighted: (shelfNumbers) => {
+        if (mapCanvas) {
+          mapCanvas.setHighlightedShelves(shelfNumbers);
+        }
+      },
+      onDemoStatus: applyDemoStatusFromPayload,
+      onSelectProduct: (product) => {
+        triggerHaptic();
+        state.selectedProductId = product.product_id;
+        selectShelfOnMap(product.shelf_number, { tab: DRAWER_TABS.PRODUCTS, focusDrawer: true });
+      },
+      onError: (msg) => showAlert(msg, ALERT_TYPES.ERROR),
     }
-  }, UI_TIMERS.SEARCH_DEBOUNCE_MS);
+  );
 }
 
 async function handleShelfCommitRect(shelfNumber, nextRect, prevRect) {
@@ -1993,13 +1802,6 @@ function bindTopBarEvents() {
 }
 
 function bindSearchAndFloorEvents() {
-  getEl("product-search-input").addEventListener("input", (evt) => {
-    handleSearchInput(evt.target.value);
-  });
-  getEl("btn-search-clear").addEventListener("click", () => {
-    clearSearchState();
-    getEl("product-search-input").focus();
-  });
   getEl("tab-btn-products").addEventListener("click", () => setDrawerTab(DRAWER_TABS.PRODUCTS));
   getEl("tab-btn-layout").addEventListener("click", () => setDrawerTab(DRAWER_TABS.LAYOUT));
 
@@ -2023,23 +1825,6 @@ function bindSearchAndFloorEvents() {
     if (shelf) {
       renderShelfProducts(shelf);
     }
-  });
-
-  getEl("btn-swap-front-back").addEventListener("click", handleSwapFrontBack);
-
-  getEl("shelf-minimap-board").addEventListener("click", (evt) => {
-    if (state.isActionLocked || (evt.target instanceof Element && evt.target.closest(".minimap-pin"))) {
-      return;
-    }
-    const shelf = getSelectedShelf();
-    if (!shelf || !(shelf.products || []).length) {
-      return;
-    }
-    const targetProduct =
-      shelf.products.find((item) => item.product_id === state.selectedProductId) || shelf.products[0];
-    const next = computeBoardPosition(evt.clientX, evt.clientY);
-    const { posX: prevX, posY: prevY } = getProductCoords(targetProduct);
-    commitProductPosition(shelf, targetProduct, next.posX, next.posY, prevX, prevY);
   });
 
   getEl("btn-open-add-product").addEventListener("click", () => {
@@ -2120,13 +1905,6 @@ function bindFormAndModalEvents() {
 }
 
 function bindGlobalEvents() {
-  document.addEventListener("click", (evt) => {
-    const wrapper = document.querySelector(".search-wrapper");
-    if (wrapper && evt.target instanceof Node && !wrapper.contains(evt.target)) {
-      getEl("search-results-panel").hidden = true;
-    }
-  });
-
   document.addEventListener("keydown", (evt) => {
     handleModalFocusTrap(evt);
 
@@ -2136,8 +1914,8 @@ function bindGlobalEvents() {
         closeModal(activeModal.id);
         return;
       }
-      if (!getEl("search-results-panel").hidden) {
-        getEl("search-results-panel").hidden = true;
+      if (searchController && searchController.isResultsVisible()) {
+        searchController.hideResults();
         return;
       }
       if (state.selectedShelfNumber !== null) {
@@ -2197,6 +1975,7 @@ async function bootApp() {
       }
     });
   }
+  initControllers();
   bindDomEvents();
   setApiLifecycleHandlers({
     onDemoExpired: () => {
