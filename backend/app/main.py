@@ -38,8 +38,8 @@ async def _demo_cleanup_loop(demo_manager: DemoSessionManager, logger: logging.L
                 logger.info("Cleaned up %d expired demo sessions from RAM.", removed)
         except asyncio.CancelledError:
             raise
-        except Exception as err:
-            logger.exception("Demo cleanup iteration failed: %s", err)
+        except Exception:
+            logger.exception("Demo cleanup iteration failed.")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

@@ -183,9 +183,7 @@ class StoreBackendProtocol(Protocol):
         self, target: ShelfTarget, payload: ShelfUpdate
     ) -> tuple[Shelf, DemoStatusResponse | None]: ...
 
-    async def delete_shelf(
-        self, target: ShelfTarget, force: bool
-    ) -> DemoStatusResponse | None: ...
+    async def delete_shelf(self, target: ShelfTarget, force: bool) -> DemoStatusResponse | None: ...
 
     async def add_product(
         self, target: StoreTarget, product: Product
@@ -258,9 +256,7 @@ class DemoStoreBackend:
 
         return await self._run_mutation(actor, _op)
 
-    async def get_store(
-        self, target: StoreTarget
-    ) -> tuple[Supermarket, DemoStatusResponse | None]:
+    async def get_store(self, target: StoreTarget) -> tuple[Supermarket, DemoStatusResponse | None]:
         """Load demo supermarket by ID."""
         return await self._run_read(
             target.actor,
@@ -370,9 +366,7 @@ class DemoStoreBackend:
             if not cleaned:
                 return sorted(products, key=lambda item: item.name.lower())
             matches = [
-                item
-                for item in products
-                if cleaned in item.name.lower() or cleaned in item.barcode
+                item for item in products if cleaned in item.name.lower() or cleaned in item.barcode
             ]
             return sorted(matches, key=lambda item: item.name.lower())
 
@@ -436,9 +430,7 @@ class SqlStoreBackend:
         )
         return created, None
 
-    async def get_store(
-        self, target: StoreTarget
-    ) -> tuple[Supermarket, DemoStatusResponse | None]:
+    async def get_store(self, target: StoreTarget) -> tuple[Supermarket, DemoStatusResponse | None]:
         """Load owned supermarket by ID."""
         owner_id = self._require_owner_id(target.actor)
         store = await self._get_owned_store(target.supermarket_id, owner_id)

@@ -218,9 +218,7 @@ class TestAsyncSQLiteStorage(unittest.IsolatedAsyncioTestCase):
                 raw_conn.execute(
                     "INSERT INTO supermarkets VALUES ('s1', 'u1', 'Legacy', 'Izmir', 10.0, 10.0, '2026-01-01')"
                 )
-                raw_conn.execute(
-                    "INSERT INTO shelves VALUES ('s1', 1, 'Dry', 1.0, 1.0, 2.0, 1.0)"
-                )
+                raw_conn.execute("INSERT INTO shelves VALUES ('s1', 1, 'Dry', 1.0, 1.0, 2.0, 1.0)")
                 raw_conn.execute(
                     "INSERT INTO products VALUES ('p1', 's1', 1, 'Pasta', '8690123456789', '2027-01-01')"
                 )

@@ -145,10 +145,7 @@ async def get_applied_migrations(db: DatabaseManager) -> dict[int, tuple[str, st
         conn.execute(get_query("migrations/list_applied_migrations.sql")) as cursor,
     ):
         rows = await cursor.fetchall()
-    return {
-        int(row["version"]): (str(row["filename"]), str(row["checksum"]))
-        for row in rows
-    }
+    return {int(row["version"]): (str(row["filename"]), str(row["checksum"])) for row in rows}
 
 
 async def apply_migrations(
@@ -166,9 +163,7 @@ async def apply_migrations(
         if existing is not None:
             existing_filename, existing_checksum = existing
             if existing_filename != migration.filename or existing_checksum != migration.checksum:
-                raise ValidationError(
-                    ERR_MIGRATION_CHECKSUM.format(filename=migration.filename)
-                )
+                raise ValidationError(ERR_MIGRATION_CHECKSUM.format(filename=migration.filename))
             continue
 
         await _apply_single_migration(db, migration)

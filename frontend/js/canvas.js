@@ -56,9 +56,13 @@ export class StoreMapCanvas {
     this._highlightedShelves = new Set();
     this._liveInvalidShelf = null;
     this._shelfGroups = new Map();
+    this._shelfNodes = new Map();
     this._pixelsPerMeter = CANVAS_CONFIG.DEFAULT_PIXELS_PER_METER;
     this._layerOffset = { x: 0, y: 0 };
     this._lastGridKey = null;
+    this._lastGuideKey = "";
+    this._lastPreviewKey = null;
+    this._dotsVisible = null;
     this._resizeRafId = null;
     this._isPinching = false;
     this._suppressNextDragEnd = false;
@@ -228,10 +232,13 @@ export class StoreMapCanvas {
 
   _syncProductDotsLod() {
     const visible = this._shouldShowProductDots();
-    for (const group of this._shelfGroups.values()) {
-      const dotsGroup = group.findOne(".shelf-product-dots");
-      if (dotsGroup) {
-        dotsGroup.visible(visible);
+    if (this._dotsVisible === visible) {
+      return;
+    }
+    this._dotsVisible = visible;
+    for (const refs of this._shelfNodes.values()) {
+      if (refs.dotsGroup) {
+        refs.dotsGroup.visible(visible);
       }
     }
   }
@@ -399,14 +406,31 @@ export class StoreMapCanvas {
   }
 
   _clearGuides() {
+    const hadInvalid = this._liveInvalidShelf !== null;
     this._liveInvalidShelf = null;
-    this._guideLayer.destroyChildren();
-    this._guideLayer.batchDraw();
+    this._lastPreviewKey = null;
+    if (this._lastGuideKey !== "") {
+      this._lastGuideKey = "";
+      this._guideLayer.destroyChildren();
+      this._guideLayer.batchDraw();
+    }
+    if (hadInvalid) {
+      this._syncShelfStyles();
+      this._shelvesLayer.batchDraw();
+    }
   }
 
   _drawGuides(verticalXs, horizontalYs) {
+    const guideKey =
+      verticalXs.length === 0 && horizontalYs.length === 0
+        ? ""
+        : `${verticalXs.join(",")}|${horizontalYs.join(",")}`;
+    if (this._lastGuideKey === guideKey) {
+      return;
+    }
+    this._lastGuideKey = guideKey;
     this._guideLayer.destroyChildren();
-    if (!this._store) {
+    if (!this._store || !guideKey) {
       this._guideLayer.batchDraw();
       return;
     }
@@ -445,6 +469,7 @@ export class StoreMapCanvas {
       group.destroy();
     }
     this._shelfGroups.clear();
+    this._shelfNodes.clear();
     this._transformer.nodes([]);
 
     if (!this._store) {
@@ -458,10 +483,10 @@ export class StoreMapCanvas {
       this._shelvesLayer.add(group);
     }
 
+    this._dotsVisible = this._shouldShowProductDots();
     this._transformer.moveToTop();
     this._syncEditCapabilities();
     this._syncShelfStyles();
-    this._syncProductDotsLod();
     this._shelvesLayer.batchDraw();
   }
 
@@ -814,6 +839,19 @@ export class StoreMapCanvas {
     group.add(labelText);
     group.add(productsBtn);
 
+    this._shelfNodes.set(shelf.shelf_number, {
+      boundsNode: boundsRect,
+      rotGroup,
+      shapeNode,
+      frontStripe,
+      dotsGroup,
+      labelNode: labelText,
+      btnGroup: productsBtn,
+      btnBg: productsBtn.findOne(".shelf-products-btn-bg"),
+      btnText: productsBtn.findOne(".shelf-products-btn-text"),
+      lastStyleKey: null,
+    });
+
     group.setAttr("shelfNumber", shelf.shelf_number);
     group.setAttr("shelfShape", shape);
     group.setAttr("shelfRotation", rotation);
@@ -932,7 +970,8 @@ export class StoreMapCanvas {
   }
 
   _computeCandidateRectFromGroup(group) {
-    const boundsNode = group.findOne(".shelf-bounds");
+    const refs = this._shelfNodes.get(group.getAttr("shelfNumber"));
+    const boundsNode = refs?.boundsNode || group.findOne(".shelf-bounds");
     if (!boundsNode || !this._store) {
       return null;
     }
@@ -961,14 +1000,23 @@ export class StoreMapCanvas {
     if (!candidate) {
       return;
     }
+    const previewKey = `${shelfNumber}:${candidate.x}:${candidate.y}:${candidate.width}:${candidate.height}`;
+    if (this._lastPreviewKey === previewKey) {
+      return;
+    }
+    this._lastPreviewKey = previewKey;
+
     const err = validateShelfInStore({
       store: this._store,
       shelfNumber,
       rect: candidate,
     });
-    this._liveInvalidShelf = err ? shelfNumber : null;
-    this._syncShelfStyles();
-    this._shelvesLayer.batchDraw();
+    const nextInvalid = err ? shelfNumber : null;
+    if (this._liveInvalidShelf !== nextInvalid) {
+      this._liveInvalidShelf = nextInvalid;
+      this._syncShelfStyles();
+      this._shelvesLayer.batchDraw();
+    }
     this._onDragPreview({
       shelfNumber,
       rect: candidate,
@@ -1010,10 +1058,8 @@ export class StoreMapCanvas {
     const ppm = this._pixelsPerMeter;
     const widthPx = rect.width * ppm;
     const heightPx = rect.height * ppm;
-    const shape = group.getAttr("shelfShape") || SHELF_SHAPES.RECTANGLE;
-    const rotation = group.getAttr("shelfRotation") || 0;
-    const colors = getThemeColors(this._theme);
-    const { innerW, innerH } = this._resolveInnerDimensions(widthPx, heightPx, rotation);
+    const shelfNumber = group.getAttr("shelfNumber");
+    const refs = this._shelfNodes.get(shelfNumber);
 
     group.position({ x: rect.x * ppm, y: rect.y * ppm });
     group.scale({
@@ -1021,60 +1067,79 @@ export class StoreMapCanvas {
       y: CANVAS_CONFIG.DEFAULT_STAGE_SCALE,
     });
 
-    const boundsNode = group.findOne(".shelf-bounds");
-    if (boundsNode) {
-      boundsNode.size({ width: widthPx, height: heightPx });
-    }
+    const boundsNode = refs?.boundsNode || group.findOne(".shelf-bounds");
+    const sizeChanged =
+      !boundsNode ||
+      Math.abs(boundsNode.width() - widthPx) > FLOAT_TOLERANCE ||
+      Math.abs(boundsNode.height() - heightPx) > FLOAT_TOLERANCE;
 
-    const rotGroup = group.findOne(".shelf-rot-group");
-    if (rotGroup) {
-      rotGroup.position({
-        x: widthPx / CANVAS_CONFIG.CENTER_DIVISOR,
-        y: heightPx / CANVAS_CONFIG.CENTER_DIVISOR,
-      });
-      rotGroup.offset({
-        x: innerW / CANVAS_CONFIG.CENTER_DIVISOR,
-        y: innerH / CANVAS_CONFIG.CENTER_DIVISOR,
-      });
-      rotGroup.rotation(rotation);
+    if (sizeChanged) {
+      const shape = group.getAttr("shelfShape") || SHELF_SHAPES.RECTANGLE;
+      const rotation = group.getAttr("shelfRotation") || 0;
+      const colors = getThemeColors(this._theme);
+      const { innerW, innerH } = this._resolveInnerDimensions(widthPx, heightPx, rotation);
 
-      const oldShape = rotGroup.findOne(".shelf-shape");
-      const oldStripe = rotGroup.findOne(".shelf-front-stripe");
-      const dotsGroup = rotGroup.findOne(".shelf-product-dots");
-      if (oldShape) {
-        oldShape.destroy();
+      if (boundsNode) {
+        boundsNode.size({ width: widthPx, height: heightPx });
       }
-      if (oldStripe) {
-        oldStripe.destroy();
-      }
-      rotGroup.add(this._buildShapeNode(shape, innerW, innerH, colors));
-      rotGroup.add(this._buildFrontStripe(shape, innerW, innerH, colors));
-      if (dotsGroup) {
-        const shelfData = (this._store?.shelves || []).find(
-          (item) => item.shelf_number === group.getAttr("shelfNumber")
-        );
-        if (shelfData) {
-          this._populateProductDots(dotsGroup, shelfData, shape, innerW, innerH, colors);
+
+      const rotGroup = refs?.rotGroup || group.findOne(".shelf-rot-group");
+      if (rotGroup) {
+        rotGroup.position({
+          x: widthPx / CANVAS_CONFIG.CENTER_DIVISOR,
+          y: heightPx / CANVAS_CONFIG.CENTER_DIVISOR,
+        });
+        rotGroup.offset({
+          x: innerW / CANVAS_CONFIG.CENTER_DIVISOR,
+          y: innerH / CANVAS_CONFIG.CENTER_DIVISOR,
+        });
+        rotGroup.rotation(rotation);
+
+        const oldShape = refs?.shapeNode || rotGroup.findOne(".shelf-shape");
+        const oldStripe = refs?.frontStripe || rotGroup.findOne(".shelf-front-stripe");
+        const dotsGroup = refs?.dotsGroup || rotGroup.findOne(".shelf-product-dots");
+        if (oldShape) {
+          oldShape.destroy();
         }
-        dotsGroup.moveToTop();
+        if (oldStripe) {
+          oldStripe.destroy();
+        }
+        const nextShape = this._buildShapeNode(shape, innerW, innerH, colors);
+        const nextStripe = this._buildFrontStripe(shape, innerW, innerH, colors);
+        rotGroup.add(nextShape);
+        rotGroup.add(nextStripe);
+        if (refs) {
+          refs.shapeNode = nextShape;
+          refs.frontStripe = nextStripe;
+          refs.lastStyleKey = null;
+        }
+        if (dotsGroup) {
+          const shelfData = (this._store?.shelves || []).find(
+            (item) => item.shelf_number === shelfNumber
+          );
+          if (shelfData) {
+            this._populateProductDots(dotsGroup, shelfData, shape, innerW, innerH, colors);
+          }
+          dotsGroup.moveToTop();
+        }
       }
-    }
 
-    const layout = this._computeSafeContentLayout(shape, rotation, widthPx, heightPx);
-    const labelNode = group.findOne(".shelf-label");
-    if (labelNode) {
-      labelNode.position({ x: layout.labelX, y: layout.labelY });
-      labelNode.size({ width: layout.labelW, height: layout.labelH });
-      labelNode.align(layout.labelAlign);
-    }
+      const layout = this._computeSafeContentLayout(shape, rotation, widthPx, heightPx);
+      const labelNode = refs?.labelNode || group.findOne(".shelf-label");
+      if (labelNode) {
+        labelNode.position({ x: layout.labelX, y: layout.labelY });
+        labelNode.size({ width: layout.labelW, height: layout.labelH });
+        labelNode.align(layout.labelAlign);
+      }
 
-    const btnGroup = group.findOne(".shelf-products-btn");
-    const btnBg = group.findOne(".shelf-products-btn-bg");
-    const btnText = group.findOne(".shelf-products-btn-text");
-    if (btnGroup && btnBg && btnText) {
-      btnGroup.position({ x: layout.btnX, y: layout.btnY });
-      btnBg.size({ width: layout.btnW, height: layout.btnH });
-      btnText.size({ width: layout.btnW, height: layout.btnH });
+      const btnGroup = refs?.btnGroup || group.findOne(".shelf-products-btn");
+      const btnBg = refs?.btnBg || group.findOne(".shelf-products-btn-bg");
+      const btnText = refs?.btnText || group.findOne(".shelf-products-btn-text");
+      if (btnGroup && btnBg && btnText) {
+        btnGroup.position({ x: layout.btnX, y: layout.btnY });
+        btnBg.size({ width: layout.btnW, height: layout.btnH });
+        btnText.size({ width: layout.btnW, height: layout.btnH });
+      }
     }
 
     this._transformer.forceUpdate();
@@ -1160,25 +1225,32 @@ export class StoreMapCanvas {
     const hGuides = alignY.bestLine !== null ? [alignY.bestLine] : [];
     this._drawGuides(vGuides, hGuides);
 
-    const candidateRect = {
-      x: candX,
-      y: candY,
-      width: currentRect.width,
-      height: currentRect.height,
-    };
-    const err = validateShelfInStore({
-      store: this._store,
-      shelfNumber: shelf.shelf_number,
-      rect: candidateRect,
-    });
-    this._liveInvalidShelf = err ? shelf.shelf_number : null;
-    this._syncShelfStyles();
-    this._onDragPreview({
-      shelfNumber: shelf.shelf_number,
-      rect: candidateRect,
-      isValid: !err,
-      error: err,
-    });
+    const previewKey = `${shelf.shelf_number}:${candX}:${candY}:${currentRect.width}:${currentRect.height}`;
+    if (this._lastPreviewKey !== previewKey) {
+      this._lastPreviewKey = previewKey;
+      const candidateRect = {
+        x: candX,
+        y: candY,
+        width: currentRect.width,
+        height: currentRect.height,
+      };
+      const err = validateShelfInStore({
+        store: this._store,
+        shelfNumber: shelf.shelf_number,
+        rect: candidateRect,
+      });
+      const nextInvalid = err ? shelf.shelf_number : null;
+      if (this._liveInvalidShelf !== nextInvalid) {
+        this._liveInvalidShelf = nextInvalid;
+        this._syncShelfStyles();
+      }
+      this._onDragPreview({
+        shelfNumber: shelf.shelf_number,
+        rect: candidateRect,
+        isValid: !err,
+        error: err,
+      });
+    }
 
     return parentTransform.point({ x: candX * ppm, y: candY * ppm });
   }
@@ -1235,7 +1307,8 @@ export class StoreMapCanvas {
   _syncShelfStyles() {
     const colors = getThemeColors(this._theme);
     for (const [shelfNumber, group] of this._shelfGroups.entries()) {
-      const shapeNode = group.findOne(".shelf-shape");
+      const refs = this._shelfNodes.get(shelfNumber);
+      const shapeNode = refs?.shapeNode || group.findOne(".shelf-shape");
       if (!shapeNode) {
         continue;
       }
@@ -1245,11 +1318,21 @@ export class StoreMapCanvas {
       const isInvalid = this._liveInvalidShelf === shelfNumber;
       const expiryStatus = group.getAttr("expiryStatus") || EXPIRY_STATUS.OK;
 
+      const styleKey = `${this._theme}:${isSaving ? 1 : 0}:${isSelected ? 1 : 0}:${isHighlighted ? 1 : 0}:${isInvalid ? 1 : 0}:${expiryStatus}`;
+      if (refs && refs.lastStyleKey === styleKey) {
+        continue;
+      }
+      if (refs) {
+        refs.lastStyleKey = styleKey;
+      }
+
       if (isInvalid) {
         shapeNode.fill(colors.invalidFill);
         shapeNode.stroke(colors.invalidStroke);
         shapeNode.strokeWidth(CANVAS_CONFIG.SHELF_SELECTED_STROKE_WIDTH_PX);
         shapeNode.dash(CANVAS_CONFIG.INVALID_DASH);
+        shapeNode.shadowBlur(0);
+        shapeNode.shadowOpacity(0);
         continue;
       }
 
@@ -1440,6 +1523,11 @@ export class StoreMapCanvas {
       }
       this._resizeRafId = window.requestAnimationFrame(() => {
         this._resizeRafId = null;
+        const nextW = Math.max(CANVAS_CONFIG.MIN_STAGE_SIZE_PX, this._container.clientWidth);
+        const nextH = Math.max(CANVAS_CONFIG.MIN_STAGE_SIZE_PX, this._container.clientHeight);
+        if (nextW === this._stage.width() && nextH === this._stage.height()) {
+          return;
+        }
         this._recomputeLayout();
         this._drawGrid();
         this._drawShelves();

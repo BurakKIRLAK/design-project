@@ -68,15 +68,11 @@ def _build_sample_stores(reference_date: date | None = None) -> dict[str, Superm
     dairy = Shelf(
         ShelfSpec(1, "Dairy & Eggs", FloorRect(1.0, 1.0, 4.0, 1.5), SHELF_SHAPE_RECTANGLE, 0)
     )
-    bakery = Shelf(
-        ShelfSpec(2, "Bakery", FloorRect(1.0, 4.0, 4.0, 1.5), SHELF_SHAPE_CAPSULE, 0)
-    )
+    bakery = Shelf(ShelfSpec(2, "Bakery", FloorRect(1.0, 4.0, 4.0, 1.5), SHELF_SHAPE_CAPSULE, 0))
     beverages = Shelf(
         ShelfSpec(3, "Beverages", FloorRect(7.0, 1.0, 5.0, 2.0), SHELF_SHAPE_RECTANGLE, 90)
     )
-    pantry = Shelf(
-        ShelfSpec(4, "Pantry", FloorRect(7.0, 5.0, 5.0, 2.0), SHELF_SHAPE_CIRCLE, 0)
-    )
+    pantry = Shelf(ShelfSpec(4, "Pantry", FloorRect(7.0, 5.0, 5.0, 2.0), SHELF_SHAPE_CIRCLE, 0))
     for shelf in (dairy, bakery, beverages, pantry):
         central.add_shelf(shelf)
 

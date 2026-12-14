@@ -106,7 +106,15 @@ class TestProduct(unittest.TestCase):
 
         bad_num: Any = True
         missing: Any = None
-        bad_positions: list[Any] = [-0.01, 1.01, bad_num, float("nan"), float("inf"), missing, "0.5"]
+        bad_positions: list[Any] = [
+            -0.01,
+            1.01,
+            bad_num,
+            float("nan"),
+            float("inf"),
+            missing,
+            "0.5",
+        ]
         for bad_pos in bad_positions:
             with self.subTest(bad_pos=bad_pos):
                 with self.assertRaises(ValidationError):

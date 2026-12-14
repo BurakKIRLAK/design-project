@@ -85,8 +85,8 @@ export class ShelfMinimapController {
   }
 
   /** Convert client pointer position to clamped relative coords. */
-  computeBoardPosition(clientX, clientY) {
-    const rect = this._boardEl.getBoundingClientRect();
+  computeBoardPosition(clientX, clientY, boardRect = null) {
+    const rect = boardRect || this._boardEl.getBoundingClientRect();
     const rawX = (clientX - rect.left) / Math.max(1, rect.width);
     const rawY = (clientY - rect.top) / Math.max(1, rect.height);
     return {
@@ -128,6 +128,7 @@ export class ShelfMinimapController {
     let startClientX = 0;
     let startClientY = 0;
     let hasMoved = false;
+    let cachedBoardRect = null;
     let { posX: latestX, posY: latestY } = getProductCoords(product);
     const origX = latestX;
     const origY = latestY;
@@ -140,6 +141,7 @@ export class ShelfMinimapController {
       startClientX = evt.clientX;
       startClientY = evt.clientY;
       hasMoved = false;
+      cachedBoardRect = this._boardEl.getBoundingClientRect();
       this._onSelectProduct(product.product_id, { rerenderList: false });
       pin.setPointerCapture(evt.pointerId);
     });
@@ -148,18 +150,27 @@ export class ShelfMinimapController {
       if (!pin.hasPointerCapture(evt.pointerId)) {
         return;
       }
-      const dist = Math.hypot(evt.clientX - startClientX, evt.clientY - startClientY);
-      if (dist > UI_TIMERS.MINIMAP_DRAG_THRESHOLD_PX) {
-        hasMoved = true;
+      const wasMoving = hasMoved;
+      if (!wasMoving) {
+        const dist = Math.hypot(evt.clientX - startClientX, evt.clientY - startClientY);
+        if (dist > UI_TIMERS.MINIMAP_DRAG_THRESHOLD_PX) {
+          hasMoved = true;
+        }
       }
       if (!hasMoved) {
         return;
       }
-      const next = this.computeBoardPosition(evt.clientX, evt.clientY);
+      const next = this.computeBoardPosition(evt.clientX, evt.clientY, cachedBoardRect);
+      const coordsChanged = next.posX !== latestX || next.posY !== latestY;
+      if (!coordsChanged && wasMoving) {
+        return;
+      }
       latestX = next.posX;
       latestY = next.posY;
-      pin.style.left = `${latestX * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
-      pin.style.top = `${latestY * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
+      if (coordsChanged) {
+        pin.style.left = `${latestX * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
+        pin.style.top = `${latestY * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
+      }
       this._statusEl.textContent =
         `Moving: ${product.name} · ${getProductSlotLabel(latestX, latestY)} (${latestX}, ${latestY})`;
     });
@@ -168,6 +179,7 @@ export class ShelfMinimapController {
       if (!pin.hasPointerCapture(evt.pointerId)) {
         return;
       }
+      cachedBoardRect = null;
       pin.releasePointerCapture(evt.pointerId);
       if (!hasMoved) {
         this._onSelectProduct(product.product_id, { rerenderList: true });
@@ -178,6 +190,7 @@ export class ShelfMinimapController {
 
     pin.addEventListener("pointerup", finishDrag);
     pin.addEventListener("pointercancel", () => {
+      cachedBoardRect = null;
       pin.style.left = `${origX * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
       pin.style.top = `${origY * PRODUCT_POS_LIMITS.PRECISION_SCALE}%`;
       this.render(shelf);
