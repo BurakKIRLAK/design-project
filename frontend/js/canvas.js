@@ -1,6 +1,13 @@
 /** Konva.js 2D store floor renderer and touch/mouse controller. */
 
-import { CANVAS_CONFIG, EXPIRY_STATUS, FLOAT_TOLERANCE, RUNTIME_CONFIG } from "./constants.js";
+import {
+  CANVAS_CONFIG,
+  EXPIRY_STATUS,
+  FLOAT_TOLERANCE,
+  RUNTIME_CONFIG,
+  THEME_MODES,
+  getThemeColors,
+} from "./constants.js";
 import { getShelfExpiryStatus, snapToGrid } from "./helpers.js";
 
 function clamp(value, minVal, maxVal) {
@@ -13,8 +20,8 @@ function getTouchDistance(touchA, touchB) {
 
 function getTouchCenter(touchA, touchB, containerRect) {
   return {
-    x: (touchA.clientX + touchB.clientX) / 2 - containerRect.left,
-    y: (touchA.clientY + touchB.clientY) / 2 - containerRect.top,
+    x: (touchA.clientX + touchB.clientX) / CANVAS_CONFIG.CENTER_DIVISOR - containerRect.left,
+    y: (touchA.clientY + touchB.clientY) / CANVAS_CONFIG.CENTER_DIVISOR - containerRect.top,
   };
 }
 
@@ -25,12 +32,13 @@ export class StoreMapCanvas {
       throw new Error("Konva.js failed to load. Check network access and reload.");
     }
     this._container = container;
+    this._theme = callbacks.theme || THEME_MODES.LIGHT;
     this._onSelectShelf = callbacks.onSelectShelf || (() => {});
     this._onOpenShelfProducts = callbacks.onOpenShelfProducts || (() => {});
     this._onCommitShelfRect = callbacks.onCommitShelfRect || (() => {});
 
     window.Konva.pixelRatio = Math.min(
-      window.devicePixelRatio || 1,
+      window.devicePixelRatio || CANVAS_CONFIG.DEFAULT_STAGE_SCALE,
       CANVAS_CONFIG.MAX_DEVICE_PIXEL_RATIO
     );
     window.Konva.dragDistance = CANVAS_CONFIG.DRAG_DISTANCE_PX;
@@ -51,14 +59,16 @@ export class StoreMapCanvas {
     this._lastPinchDist = 0;
     this._lastPinchCenter = null;
 
-    const width = Math.max(1, container.clientWidth);
-    const height = Math.max(1, container.clientHeight);
+    const width = Math.max(CANVAS_CONFIG.MIN_STAGE_SIZE_PX, container.clientWidth);
+    const height = Math.max(CANVAS_CONFIG.MIN_STAGE_SIZE_PX, container.clientHeight);
     this._stage = new window.Konva.Stage({
       container,
       width,
       height,
       draggable: true,
     });
+
+    const colors = getThemeColors(this._theme);
 
     // Separate non-interactive grid layer for fast pan/drag on mobile.
     this._gridLayer = new window.Konva.Layer({ listening: false });
@@ -67,9 +77,9 @@ export class StoreMapCanvas {
       rotateEnabled: false,
       keepRatio: false,
       ignoreStroke: true,
-      borderStroke: CANVAS_CONFIG.SHELF_SELECTED_STROKE,
-      anchorStroke: CANVAS_CONFIG.SHELF_SELECTED_STROKE,
-      anchorFill: CANVAS_CONFIG.GRID_BG_COLOR,
+      borderStroke: colors.shelfSelectedStroke,
+      anchorStroke: colors.shelfSelectedStroke,
+      anchorFill: colors.gridBg,
       anchorSize: CANVAS_CONFIG.ANCHOR_SIZE_PX,
       boundBoxFunc: (oldBox, newBox) => this._boundTransformBox(oldBox, newBox),
     });
@@ -80,6 +90,35 @@ export class StoreMapCanvas {
 
     this._bindStageEvents();
     this._bindResizeObserver();
+  }
+
+  /** Apply Light/Dark palette and redraw floor layers. */
+  setTheme(themeMode) {
+    this._theme = themeMode === THEME_MODES.DARK ? THEME_MODES.DARK : THEME_MODES.LIGHT;
+    const colors = getThemeColors(this._theme);
+    this._transformer.borderStroke(colors.shelfSelectedStroke);
+    this._transformer.anchorStroke(colors.shelfSelectedStroke);
+    this._transformer.anchorFill(colors.gridBg);
+
+    this._lastGridKey = null;
+    this._drawGrid();
+
+    for (const group of this._shelfGroups.values()) {
+      const labelNode = group.findOne(".shelf-label");
+      const btnBg = group.findOne(".shelf-products-btn-bg");
+      const btnText = group.findOne(".shelf-products-btn-text");
+      if (labelNode) {
+        labelNode.fill(colors.shelfText);
+      }
+      if (btnBg) {
+        btnBg.fill(colors.shelfBtnFill);
+      }
+      if (btnText) {
+        btnText.fill(colors.shelfBtnText);
+      }
+    }
+    this._syncShelfStyles();
+    this._shelvesLayer.batchDraw();
   }
 
   /** Render supermarket floor and reset zoom. */
@@ -137,7 +176,10 @@ export class StoreMapCanvas {
 
   /** Reset pan and zoom to fit container. */
   resetZoom() {
-    this._stage.scale({ x: 1, y: 1 });
+    this._stage.scale({
+      x: CANVAS_CONFIG.DEFAULT_STAGE_SCALE,
+      y: CANVAS_CONFIG.DEFAULT_STAGE_SCALE,
+    });
     this._stage.position({ x: 0, y: 0 });
     this._stage.batchDraw();
   }
@@ -151,8 +193,8 @@ export class StoreMapCanvas {
       CANVAS_CONFIG.MAX_STAGE_SCALE
     );
     const center = {
-      x: this._stage.width() / 2,
-      y: this._stage.height() / 2,
+      x: this._stage.width() / CANVAS_CONFIG.CENTER_DIVISOR,
+      y: this._stage.height() / CANVAS_CONFIG.CENTER_DIVISOR,
     };
     this._applyZoomAtPoint(newScale, center);
   }
@@ -170,23 +212,24 @@ export class StoreMapCanvas {
   }
 
   _recomputeLayout() {
-    const stageW = Math.max(1, this._container.clientWidth);
-    const stageH = Math.max(1, this._container.clientHeight);
+    const stageW = Math.max(CANVAS_CONFIG.MIN_STAGE_SIZE_PX, this._container.clientWidth);
+    const stageH = Math.max(CANVAS_CONFIG.MIN_STAGE_SIZE_PX, this._container.clientHeight);
     this._stage.size({ width: stageW, height: stageH });
 
     if (!this._store) {
       return;
     }
     const pad = CANVAS_CONFIG.CANVAS_PADDING_PX;
-    const availW = Math.max(CANVAS_CONFIG.MIN_DRAW_AREA_PX, stageW - pad * 2);
-    const availH = Math.max(CANVAS_CONFIG.MIN_DRAW_AREA_PX, stageH - pad * 2);
+    const doublePad = pad * CANVAS_CONFIG.CENTER_DIVISOR;
+    const availW = Math.max(CANVAS_CONFIG.MIN_DRAW_AREA_PX, stageW - doublePad);
+    const availH = Math.max(CANVAS_CONFIG.MIN_DRAW_AREA_PX, stageH - doublePad);
     this._pixelsPerMeter = Math.min(availW / this._store.width, availH / this._store.height);
 
     const floorW = this._store.width * this._pixelsPerMeter;
     const floorH = this._store.height * this._pixelsPerMeter;
     this._layerOffset = {
-      x: (stageW - floorW) / 2,
-      y: (stageH - floorH) / 2,
+      x: (stageW - floorW) / CANVAS_CONFIG.CENTER_DIVISOR,
+      y: (stageH - floorH) / CANVAS_CONFIG.CENTER_DIVISOR,
     };
     this._gridLayer.position(this._layerOffset);
     this._shelvesLayer.position(this._layerOffset);
@@ -206,9 +249,10 @@ export class StoreMapCanvas {
       RUNTIME_CONFIG.grid_snap_step_m || CANVAS_CONFIG.MIN_GRID_STEP_M
     );
     const gridKey = [
+      this._theme,
       this._store.width,
       this._store.height,
-      ppm.toFixed(4),
+      ppm.toFixed(CANVAS_CONFIG.PPM_PRECISION_DIGITS),
       stepM,
     ].join(":");
     if (this._lastGridKey === gridKey) {
@@ -217,6 +261,7 @@ export class StoreMapCanvas {
     this._lastGridKey = gridKey;
     this._gridLayer.destroyChildren();
 
+    const colors = getThemeColors(this._theme);
     const floorW = this._store.width * ppm;
     const floorH = this._store.height * ppm;
 
@@ -226,36 +271,56 @@ export class StoreMapCanvas {
         y: 0,
         width: floorW,
         height: floorH,
-        fill: CANVAS_CONFIG.GRID_BG_COLOR,
-        stroke: CANVAS_CONFIG.GRID_BORDER_COLOR,
-        strokeWidth: 2,
+        fill: colors.gridBg,
+        stroke: colors.gridBorder,
+        strokeWidth: CANVAS_CONFIG.GRID_BORDER_WIDTH_PX,
       })
     );
 
-    this._drawGridAxis({ isVertical: true, limitM: this._store.width, spanPx: floorH, stepM, ppm });
-    this._drawGridAxis({ isVertical: false, limitM: this._store.height, spanPx: floorW, stepM, ppm });
+    this._drawGridAxis({
+      isVertical: true,
+      limitM: this._store.width,
+      spanPx: floorH,
+      stepM,
+      ppm,
+      colors,
+    });
+    this._drawGridAxis({
+      isVertical: false,
+      limitM: this._store.height,
+      spanPx: floorW,
+      stepM,
+      ppm,
+      colors,
+    });
     this._gridLayer.batchDraw();
   }
 
-  _drawGridAxis({ isVertical, limitM, spanPx, stepM, ppm }) {
+  _drawGridAxis({ isVertical, limitM, spanPx, stepM, ppm, colors }) {
     for (let posM = stepM; posM < limitM; posM = snapToGrid(posM + stepM, stepM)) {
       const isMajor = Math.abs(posM - Math.round(posM)) < FLOAT_TOLERANCE;
       const posPx = posM * ppm;
       this._gridLayer.add(
         new window.Konva.Line({
           points: isVertical ? [posPx, 0, posPx, spanPx] : [0, posPx, spanPx, posPx],
-          stroke: isMajor ? CANVAS_CONFIG.GRID_MAJOR_COLOR : CANVAS_CONFIG.GRID_MINOR_COLOR,
-          strokeWidth: isMajor ? 1 : 0.6,
+          stroke: isMajor ? colors.gridMajor : colors.gridMinor,
+          strokeWidth: isMajor
+            ? CANVAS_CONFIG.GRID_MAJOR_STROKE_WIDTH_PX
+            : CANVAS_CONFIG.GRID_MINOR_STROKE_WIDTH_PX,
         })
       );
       if (isMajor && ppm >= CANVAS_CONFIG.GRID_LABEL_MIN_PPM) {
         this._gridLayer.add(
           new window.Konva.Text({
-            x: isVertical ? posPx + 2 : 3,
-            y: isVertical ? 3 : posPx + 2,
+            x: isVertical
+              ? posPx + CANVAS_CONFIG.GRID_LABEL_AXIS_OFFSET_PX
+              : CANVAS_CONFIG.GRID_LABEL_EDGE_OFFSET_PX,
+            y: isVertical
+              ? CANVAS_CONFIG.GRID_LABEL_EDGE_OFFSET_PX
+              : posPx + CANVAS_CONFIG.GRID_LABEL_AXIS_OFFSET_PX,
             text: `${Math.round(posM)}${RUNTIME_CONFIG.coordinate_unit}`,
             fontSize: CANVAS_CONFIG.GRID_LABEL_FONT_SIZE_PX,
-            fill: CANVAS_CONFIG.GRID_LABEL_COLOR,
+            fill: colors.gridLabel,
           })
         );
       }
@@ -290,6 +355,7 @@ export class StoreMapCanvas {
     const ppm = this._pixelsPerMeter;
     const widthPx = shelf.width * ppm;
     const heightPx = shelf.height * ppm;
+    const colors = getThemeColors(this._theme);
 
     const group = new window.Konva.Group({
       x: shelf.x * ppm,
@@ -304,9 +370,9 @@ export class StoreMapCanvas {
       y: 0,
       width: widthPx,
       height: heightPx,
-      fill: CANVAS_CONFIG.SHELF_FILL_COLOR,
-      stroke: CANVAS_CONFIG.SHELF_STROKE_COLOR,
-      strokeWidth: 1.5,
+      fill: colors.shelfFill,
+      stroke: colors.shelfStroke,
+      strokeWidth: CANVAS_CONFIG.SHELF_STROKE_WIDTH_PX,
       cornerRadius: CANVAS_CONFIG.SHELF_CORNER_RADIUS_PX,
     });
 
@@ -315,7 +381,10 @@ export class StoreMapCanvas {
       name: "shelf-label",
       x: pad,
       y: pad,
-      width: Math.max(CANVAS_CONFIG.SHELF_LABEL_MIN_SIZE_PX, widthPx - pad * 2),
+      width: Math.max(
+        CANVAS_CONFIG.SHELF_LABEL_MIN_SIZE_PX,
+        widthPx - pad * CANVAS_CONFIG.CENTER_DIVISOR
+      ),
       height: Math.max(
         CANVAS_CONFIG.SHELF_LABEL_MIN_SIZE_PX,
         heightPx - CANVAS_CONFIG.SHELF_LABEL_BOTTOM_RESERVE_PX
@@ -323,13 +392,13 @@ export class StoreMapCanvas {
       text: `#${shelf.shelf_number} ${shelf.label}`,
       fontSize: CANVAS_CONFIG.SHELF_LABEL_FONT_SIZE_PX,
       fontStyle: "600",
-      fill: CANVAS_CONFIG.SHELF_TEXT_COLOR,
+      fill: colors.shelfText,
       wrap: "word",
       ellipsis: true,
       listening: false,
     });
 
-    const productsBtn = this._createShelfProductsButton(shelf, widthPx, heightPx);
+    const productsBtn = this._createShelfProductsButton(shelf, widthPx, heightPx, colors);
 
     group.add(rect);
     group.add(labelText);
@@ -374,16 +443,16 @@ export class StoreMapCanvas {
     return group;
   }
 
-  _createShelfProductsButton(shelf, widthPx, heightPx) {
+  _createShelfProductsButton(shelf, widthPx, heightPx, colors) {
     const itemCount = (shelf.products || []).length;
     const offset = CANVAS_CONFIG.SHELF_BTN_OFFSET_PX;
     const btnW = Math.min(
-      Math.max(CANVAS_CONFIG.BUTTON_MIN_W_PX, widthPx - offset * 2),
+      Math.max(CANVAS_CONFIG.BUTTON_MIN_W_PX, widthPx - offset * CANVAS_CONFIG.CENTER_DIVISOR),
       CANVAS_CONFIG.SHELF_BTN_MAX_W_PX
     );
     const btnH = CANVAS_CONFIG.BUTTON_H_PX;
-    const btnX = Math.max(2, widthPx - btnW - offset);
-    const btnY = Math.max(2, heightPx - btnH - offset);
+    const btnX = Math.max(CANVAS_CONFIG.SHELF_BTN_MIN_EDGE_PX, widthPx - btnW - offset);
+    const btnY = Math.max(CANVAS_CONFIG.SHELF_BTN_MIN_EDGE_PX, heightPx - btnH - offset);
 
     const btnGroup = new window.Konva.Group({
       name: "shelf-products-btn",
@@ -397,16 +466,16 @@ export class StoreMapCanvas {
       y: 0,
       width: btnW,
       height: btnH,
-      fill: CANVAS_CONFIG.SHELF_BTN_FILL,
-      cornerRadius: CANVAS_CONFIG.SHELF_CORNER_RADIUS_PX,
+      fill: colors.shelfBtnFill,
+      cornerRadius: CANVAS_CONFIG.SHELF_BTN_CORNER_RADIUS_PX,
       // Keep touch hit target >= 44x44 screen pixels across zoom levels.
       hitFunc: (context, shape) => {
         const stageScale = Math.max(CANVAS_CONFIG.MIN_ZOOM_SCALE_GUARD, this._stage.scaleX());
         const minLocal = CANVAS_CONFIG.TOUCH_TARGET_PX / stageScale;
         const hitW = Math.max(shape.width(), minLocal);
         const hitH = Math.max(shape.height(), minLocal);
-        const offsetX = (shape.width() - hitW) / 2;
-        const offsetY = (shape.height() - hitH) / 2;
+        const offsetX = (shape.width() - hitW) / CANVAS_CONFIG.CENTER_DIVISOR;
+        const offsetY = (shape.height() - hitH) / CANVAS_CONFIG.CENTER_DIVISOR;
         context.beginPath();
         context.rect(offsetX, offsetY, hitW, hitH);
         context.closePath();
@@ -423,7 +492,7 @@ export class StoreMapCanvas {
       text: `Items: ${itemCount}`,
       fontSize: CANVAS_CONFIG.SHELF_BTN_FONT_SIZE_PX,
       fontStyle: "700",
-      fill: CANVAS_CONFIG.SHELF_BTN_TEXT,
+      fill: colors.shelfBtnText,
       align: "center",
       verticalAlign: "middle",
       listening: false,
@@ -458,13 +527,13 @@ export class StoreMapCanvas {
     }
     const offset = CANVAS_CONFIG.SHELF_BTN_OFFSET_PX;
     const btnW = Math.min(
-      Math.max(CANVAS_CONFIG.BUTTON_MIN_W_PX, widthPx - offset * 2),
+      Math.max(CANVAS_CONFIG.BUTTON_MIN_W_PX, widthPx - offset * CANVAS_CONFIG.CENTER_DIVISOR),
       CANVAS_CONFIG.SHELF_BTN_MAX_W_PX
     );
     const btnH = CANVAS_CONFIG.BUTTON_H_PX;
     btnGroup.position({
-      x: Math.max(2, widthPx - btnW - offset),
-      y: Math.max(2, heightPx - btnH - offset),
+      x: Math.max(CANVAS_CONFIG.SHELF_BTN_MIN_EDGE_PX, widthPx - btnW - offset),
+      y: Math.max(CANVAS_CONFIG.SHELF_BTN_MIN_EDGE_PX, heightPx - btnH - offset),
     });
     btnBg.size({ width: btnW, height: btnH });
     btnText.size({ width: btnW, height: btnH });
@@ -495,7 +564,10 @@ export class StoreMapCanvas {
     const nextX = clamp(snapToGrid(rawX, step), 0, Math.max(0, this._store.width - nextW));
     const nextY = clamp(snapToGrid(rawY, step), 0, Math.max(0, this._store.height - nextH));
 
-    group.scale({ x: 1, y: 1 });
+    group.scale({
+      x: CANVAS_CONFIG.DEFAULT_STAGE_SCALE,
+      y: CANVAS_CONFIG.DEFAULT_STAGE_SCALE,
+    });
     const nextRect = { x: nextX, y: nextY, width: nextW, height: nextH };
     this._restoreShelfGroupGeometry(group, nextRect);
 
@@ -516,7 +588,10 @@ export class StoreMapCanvas {
     const widthPx = rect.width * ppm;
     const heightPx = rect.height * ppm;
     group.position({ x: rect.x * ppm, y: rect.y * ppm });
-    group.scale({ x: 1, y: 1 });
+    group.scale({
+      x: CANVAS_CONFIG.DEFAULT_STAGE_SCALE,
+      y: CANVAS_CONFIG.DEFAULT_STAGE_SCALE,
+    });
 
     const rectNode = group.findOne(".shelf-rect");
     const labelNode = group.findOne(".shelf-label");
@@ -526,7 +601,10 @@ export class StoreMapCanvas {
     if (labelNode) {
       const pad = CANVAS_CONFIG.SHELF_LABEL_PADDING_PX;
       labelNode.size({
-        width: Math.max(CANVAS_CONFIG.SHELF_LABEL_MIN_SIZE_PX, widthPx - pad * 2),
+        width: Math.max(
+          CANVAS_CONFIG.SHELF_LABEL_MIN_SIZE_PX,
+          widthPx - pad * CANVAS_CONFIG.CENTER_DIVISOR
+        ),
         height: Math.max(
           CANVAS_CONFIG.SHELF_LABEL_MIN_SIZE_PX,
           heightPx - CANVAS_CONFIG.SHELF_LABEL_BOTTOM_RESERVE_PX
@@ -549,7 +627,7 @@ export class StoreMapCanvas {
     const parentTransform = parent.getAbsoluteTransform();
     const local = parentTransform.copy().invert().point(absPos);
     const ppm = this._pixelsPerMeter;
-    const step = RUNTIME_CONFIG.grid_snap_step_m || 0.5;
+    const step = RUNTIME_CONFIG.grid_snap_step_m || CANVAS_CONFIG.MIN_GRID_STEP_M;
     const currentRect = group.getAttr("shelfRect") || shelf;
 
     const snappedX = snapToGrid(local.x / ppm, step);
@@ -610,6 +688,7 @@ export class StoreMapCanvas {
   }
 
   _syncShelfStyles() {
+    const colors = getThemeColors(this._theme);
     for (const [shelfNumber, group] of this._shelfGroups.entries()) {
       const rectNode = group.findOne(".shelf-rect");
       if (!rectNode) {
@@ -620,32 +699,38 @@ export class StoreMapCanvas {
       const isHighlighted = this._highlightedShelves.has(shelfNumber);
       const expiryStatus = group.getAttr("expiryStatus") || EXPIRY_STATUS.OK;
 
-      let fillColor = CANVAS_CONFIG.SHELF_FILL_COLOR;
-      let strokeColor = CANVAS_CONFIG.SHELF_STROKE_COLOR;
+      let fillColor = colors.shelfFill;
+      let strokeColor = colors.shelfStroke;
       if (isSaving) {
-        fillColor = CANVAS_CONFIG.SHELF_SAVING_FILL;
+        fillColor = colors.shelfSavingFill;
       } else if (expiryStatus === EXPIRY_STATUS.EXPIRED) {
-        fillColor = CANVAS_CONFIG.SHELF_EXPIRED_FILL;
-        strokeColor = CANVAS_CONFIG.SHELF_EXPIRED_STROKE;
+        fillColor = colors.shelfExpiredFill;
+        strokeColor = colors.shelfExpiredStroke;
       } else if (expiryStatus === EXPIRY_STATUS.SOON) {
-        fillColor = CANVAS_CONFIG.SHELF_WARNING_FILL;
-        strokeColor = CANVAS_CONFIG.SHELF_WARNING_STROKE;
+        fillColor = colors.shelfWarningFill;
+        strokeColor = colors.shelfWarningStroke;
       } else if (isSelected) {
-        fillColor = CANVAS_CONFIG.SHELF_SELECTED_FILL;
+        fillColor = colors.shelfSelectedFill;
       }
 
       if (isHighlighted) {
-        strokeColor = CANVAS_CONFIG.SHELF_MATCH_STROKE;
+        strokeColor = colors.shelfMatchStroke;
       } else if (isSelected && expiryStatus === EXPIRY_STATUS.OK) {
-        strokeColor = CANVAS_CONFIG.SHELF_SELECTED_STROKE;
+        strokeColor = colors.shelfSelectedStroke;
       }
 
       rectNode.fill(fillColor);
       rectNode.stroke(strokeColor);
-      rectNode.strokeWidth(isHighlighted ? 3.5 : isSelected ? 2.5 : 1.5);
-      rectNode.shadowColor(CANVAS_CONFIG.SHELF_MATCH_STROKE);
-      rectNode.shadowBlur(isHighlighted ? 10 : 0);
-      rectNode.shadowOpacity(isHighlighted ? 0.45 : 0);
+      rectNode.strokeWidth(
+        isHighlighted
+          ? CANVAS_CONFIG.SHELF_HIGHLIGHT_STROKE_WIDTH_PX
+          : isSelected
+            ? CANVAS_CONFIG.SHELF_SELECTED_STROKE_WIDTH_PX
+            : CANVAS_CONFIG.SHELF_STROKE_WIDTH_PX
+      );
+      rectNode.shadowColor(colors.shelfMatchStroke);
+      rectNode.shadowBlur(isHighlighted ? CANVAS_CONFIG.SHELF_HIGHLIGHT_SHADOW_BLUR_PX : 0);
+      rectNode.shadowOpacity(isHighlighted ? CANVAS_CONFIG.SHELF_HIGHLIGHT_SHADOW_OPACITY : 0);
     }
   }
 
@@ -692,7 +777,7 @@ export class StoreMapCanvas {
     contentEl.addEventListener(
       "touchstart",
       (evt) => {
-        if (evt.touches.length < 2) {
+        if (evt.touches.length < CANVAS_CONFIG.MIN_PINCH_TOUCHES) {
           return;
         }
         evt.preventDefault();
@@ -704,7 +789,7 @@ export class StoreMapCanvas {
     contentEl.addEventListener(
       "touchmove",
       (evt) => {
-        if (!this._isPinching || evt.touches.length < 2) {
+        if (!this._isPinching || evt.touches.length < CANVAS_CONFIG.MIN_PINCH_TOUCHES) {
           return;
         }
         evt.preventDefault();
@@ -714,7 +799,7 @@ export class StoreMapCanvas {
     );
 
     const endPinch = (evt) => {
-      if (this._isPinching && evt.touches.length < 2) {
+      if (this._isPinching && evt.touches.length < CANVAS_CONFIG.MIN_PINCH_TOUCHES) {
         this._isPinching = false;
         this._lastPinchCenter = null;
         this._lastPinchDist = 0;

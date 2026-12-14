@@ -4,9 +4,11 @@ import {
   ALERT_TYPES,
   EXPIRY_STATUS,
   FLOAT_TOLERANCE,
+  GRID_SNAP_SCALE,
   MS_PER_DAY,
   RUNTIME_CONFIG,
   TEXT_LIMITS,
+  TIME_UNITS,
   UI_TIMERS,
 } from "./constants.js";
 
@@ -24,19 +26,21 @@ export function formatDate(input) {
     return "";
   }
   const year = String(parsed.getFullYear());
-  const month = String(parsed.getMonth() + 1).padStart(2, "0");
-  const day = String(parsed.getDate()).padStart(2, "0");
+  const month = String(parsed.getMonth() + 1).padStart(TIME_UNITS.DATE_PAD_WIDTH, "0");
+  const day = String(parsed.getDate()).padStart(TIME_UNITS.DATE_PAD_WIDTH, "0");
   return `${year}-${month}-${day}`;
 }
 
 /** Format remaining TTL seconds for badge. */
 export function formatDurationShort(totalSeconds) {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
-  if (safe < 60) {
+  if (safe < TIME_UNITS.SECONDS_PER_MINUTE) {
     return "<1m";
   }
-  const hours = Math.floor(safe / 3600);
-  const minutes = Math.floor((safe % 3600) / 60);
+  const hours = Math.floor(safe / TIME_UNITS.SECONDS_PER_HOUR);
+  const minutes = Math.floor(
+    (safe % TIME_UNITS.SECONDS_PER_HOUR) / TIME_UNITS.SECONDS_PER_MINUTE
+  );
   if (hours > 0 && minutes === 0) {
     return `${hours}h`;
   }
@@ -51,7 +55,7 @@ export function snapToGrid(value, step = RUNTIME_CONFIG.grid_snap_step_m) {
   if (!(step > 0)) {
     return value;
   }
-  return Math.round(Math.round(value / step) * step * 1e6) / 1e6;
+  return Math.round(Math.round(value / step) * step * GRID_SNAP_SCALE) / GRID_SNAP_SCALE;
 }
 
 /** Trigger optional light vibration on supported devices. */

@@ -5,6 +5,7 @@ import {
   API_V1_PREFIX,
   ERROR_CODES,
   HEADERS,
+  HTTP_STATUS,
   STORAGE_KEYS,
 } from "./constants.js";
 
@@ -149,7 +150,7 @@ export async function apiRequest(path, options = {}) {
   });
 
   if (!suppressLifecycle) {
-    if (response.status === 410 || code === ERROR_CODES.DEMO_EXPIRED) {
+    if (response.status === HTTP_STATUS.GONE || code === ERROR_CODES.DEMO_EXPIRED) {
       setDemoSessionId(null);
       if (apiLifecycleHandlers.onDemoExpired) {
         apiLifecycleHandlers.onDemoExpired(apiError);
@@ -158,7 +159,7 @@ export async function apiRequest(path, options = {}) {
       if (apiLifecycleHandlers.onDemoLimitReached) {
         apiLifecycleHandlers.onDemoLimitReached(apiError);
       }
-    } else if (response.status === 401 && getAuthToken()) {
+    } else if (response.status === HTTP_STATUS.UNAUTHORIZED && getAuthToken()) {
       setAuthToken(null);
       if (apiLifecycleHandlers.onUnauthorized) {
         apiLifecycleHandlers.onUnauthorized(apiError);

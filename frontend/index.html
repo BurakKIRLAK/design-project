@@ -18,6 +18,21 @@
     <div id="app-shell" class="app-shell">
       <header class="top-bar">
         <div class="brand-group">
+          <svg
+            class="ui-icon brand-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+          </svg>
           <h1 class="brand-title">Floor Map</h1>
           <span id="store-meta-pill" class="meta-pill">--</span>
         </div>
@@ -29,11 +44,83 @@
           </select>
 
           <button id="btn-new-store" type="button" class="btn btn-secondary">
-            New Store
+            <svg
+              class="ui-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span class="btn-label-desktop">New Store</span>
           </button>
 
           <button id="btn-auth-action" type="button" class="btn btn-secondary">
-            Sign In
+            <svg
+              class="ui-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+            <span id="auth-action-label">Sign In</span>
+          </button>
+
+          <button
+            id="btn-theme-toggle"
+            type="button"
+            class="btn btn-secondary"
+            aria-pressed="false"
+            aria-label="Switch to dark theme"
+            title="Toggle Light/Dark theme"
+          >
+            <svg
+              id="icon-theme-sun"
+              class="ui-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              hidden
+            >
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2"></path>
+              <path d="M12 20v2"></path>
+              <path d="m4.93 4.93 1.41 1.41"></path>
+              <path d="m17.66 17.66 1.41 1.41"></path>
+              <path d="M2 12h2"></path>
+              <path d="M20 12h2"></path>
+              <path d="m6.34 17.66-1.41 1.41"></path>
+              <path d="m19.07 4.93-1.41 1.41"></path>
+            </svg>
+            <svg
+              id="icon-theme-moon"
+              class="ui-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+            </svg>
+            <span id="theme-toggle-label" class="btn-label-desktop">Dark</span>
           </button>
         </div>
 
@@ -104,6 +191,54 @@
             <p id="map-empty-text"></p>
           </div>
           <div id="map-saving-pill" class="map-saving-pill" hidden>Saving...</div>
+
+          <div class="thumb-bar" role="toolbar" aria-label="Floor Controls">
+            <button id="btn-mode-toggle" type="button" class="btn btn-toggle">
+              <svg
+                class="ui-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <span id="mode-toggle-label">View Mode</span>
+            </button>
+
+            <button id="btn-add-shelf" type="button" class="btn btn-primary">
+              <svg
+                class="ui-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              <span>Shelf</span>
+            </button>
+
+            <div class="zoom-controls">
+              <button id="btn-zoom-out" type="button" class="btn btn-icon" aria-label="Zoom out">
+                &minus;
+              </button>
+              <button id="btn-zoom-reset" type="button" class="btn btn-secondary">
+                Reset
+              </button>
+              <button id="btn-zoom-in" type="button" class="btn btn-icon" aria-label="Zoom in">
+                +
+              </button>
+            </div>
+          </div>
         </section>
 
         <aside
@@ -200,28 +335,6 @@
           </section>
         </aside>
       </main>
-
-      <footer class="thumb-bar" aria-label="Floor Controls">
-        <button id="btn-mode-toggle" type="button" class="btn btn-toggle">
-          View Mode
-        </button>
-
-        <button id="btn-add-shelf" type="button" class="btn btn-primary">
-          + Add Shelf
-        </button>
-
-        <div class="zoom-controls">
-          <button id="btn-zoom-out" type="button" class="btn btn-icon" aria-label="Zoom out">
-            &minus;
-          </button>
-          <button id="btn-zoom-reset" type="button" class="btn btn-secondary">
-            Reset Zoom
-          </button>
-          <button id="btn-zoom-in" type="button" class="btn btn-icon" aria-label="Zoom in">
-            +
-          </button>
-        </div>
-      </footer>
     </div>
 
     <!-- New Supermarket Modal -->

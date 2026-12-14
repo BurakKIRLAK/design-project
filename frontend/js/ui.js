@@ -27,10 +27,15 @@ import { StoreMapCanvas } from "./canvas.js";
 import {
   ALERT_TYPES,
   CANVAS_CONFIG,
+  DRAWER_TABS,
   ERROR_CODES,
   EXPIRY_STATUS,
+  HTTP_STATUS,
   RUNTIME_CONFIG,
+  STORAGE_KEYS,
   TEXT_LIMITS,
+  THEME_MODES,
+  TIME_UNITS,
   UI_TIMERS,
   applyServerConfig,
 } from "./constants.js";
@@ -59,6 +64,7 @@ const FOCUSABLE_SELECTOR = [
 ].join(", ");
 
 const state = {
+  theme: THEME_MODES.LIGHT,
   isDemo: true,
   user: null,
   demoStatus: null,
@@ -66,7 +72,7 @@ const state = {
   stores: [],
   activeStoreId: null,
   selectedShelfNumber: null,
-  activeDrawerTab: "products",
+  activeDrawerTab: DRAWER_TABS.PRODUCTS,
   editingProductId: null,
   isEditMode: false,
   isActionLocked: false,
@@ -107,29 +113,78 @@ function getExpiryCssClass(status) {
   return "is-ok";
 }
 
+function getSavedTheme() {
+  const saved = window.localStorage.getItem(STORAGE_KEYS.THEME);
+  if (saved === THEME_MODES.LIGHT || saved === THEME_MODES.DARK) {
+    return saved;
+  }
+  return null;
+}
+
+function resolveInitialTheme() {
+  const saved = getSavedTheme();
+  if (saved) {
+    return saved;
+  }
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+    return THEME_MODES.DARK;
+  }
+  return THEME_MODES.LIGHT;
+}
+
+function renderThemeToggle(themeMode) {
+  const btn = getEl("btn-theme-toggle");
+  const sunIcon = getEl("icon-theme-sun");
+  const moonIcon = getEl("icon-theme-moon");
+  const labelEl = getEl("theme-toggle-label");
+  if (!btn || !sunIcon || !moonIcon || !labelEl) {
+    return;
+  }
+  const isDark = themeMode === THEME_MODES.DARK;
+  sunIcon.hidden = !isDark;
+  moonIcon.hidden = isDark;
+  labelEl.textContent = isDark ? "Light" : "Dark";
+  btn.setAttribute("aria-pressed", isDark ? "true" : "false");
+  btn.setAttribute("aria-label", isDark ? "Switch to light theme" : "Switch to dark theme");
+}
+
+function applyTheme(themeMode, { persist = false } = {}) {
+  const nextTheme = themeMode === THEME_MODES.DARK ? THEME_MODES.DARK : THEME_MODES.LIGHT;
+  state.theme = nextTheme;
+  document.documentElement.setAttribute("data-theme", nextTheme);
+  if (persist) {
+    window.localStorage.setItem(STORAGE_KEYS.THEME, nextTheme);
+  }
+  renderThemeToggle(nextTheme);
+  if (mapCanvas) {
+    mapCanvas.setTheme(nextTheme);
+  }
+}
+
 function updateDemoStatus(demoStatus) {
   if (!demoStatus) {
     return;
   }
   state.demoStatus = demoStatus;
-  state.demoExpiresAtMs = Date.now() + Math.max(0, demoStatus.expires_in_seconds) * 1000;
+  state.demoExpiresAtMs =
+    Date.now() + Math.max(0, demoStatus.expires_in_seconds) * TIME_UNITS.MS_PER_SECOND;
   renderTopBarStatus();
 }
 
 function renderTopBarStatus() {
-  const authBtn = getEl("btn-auth-action");
+  const authLabel = getEl("auth-action-label");
   const userBadge = getEl("user-badge");
   const demoBadge = getEl("demo-badge");
 
   if (state.user) {
-    authBtn.textContent = "Sign Out";
+    authLabel.textContent = "Sign Out";
     userBadge.textContent = `${state.user.username} (${state.user.role})`;
     userBadge.hidden = false;
     demoBadge.hidden = true;
     return;
   }
 
-  authBtn.textContent = "Sign In";
+  authLabel.textContent = "Sign In";
   userBadge.hidden = true;
   if (!state.demoStatus) {
     demoBadge.hidden = true;
@@ -139,7 +194,7 @@ function renderTopBarStatus() {
   const remainingSeconds =
     state.demoExpiresAtMs === null
       ? state.demoStatus.expires_in_seconds
-      : Math.max(0, Math.floor((state.demoExpiresAtMs - Date.now()) / 1000));
+      : Math.max(0, Math.floor((state.demoExpiresAtMs - Date.now()) / TIME_UNITS.MS_PER_SECOND));
   const { remaining_edits: left, max_edits: max } = state.demoStatus;
 
   demoBadge.textContent = `Demo: ${left}/${max} edits left · ${formatDurationShort(remainingSeconds)}`;
@@ -238,15 +293,16 @@ function renderEmptyMapHint() {
 
 function renderModeControls() {
   const modeBtn = getEl("btn-mode-toggle");
+  const modeLabel = getEl("mode-toggle-label");
   const addShelfBtn = getEl("btn-add-shelf");
-  modeBtn.textContent = state.isEditMode ? "Edit Mode" : "View Mode";
+  modeLabel.textContent = state.isEditMode ? "Edit Mode" : "View Mode";
   modeBtn.classList.toggle("is-editing", state.isEditMode);
   addShelfBtn.disabled = state.isActionLocked || !getActiveStore();
 }
 
 function setDrawerTab(tabName) {
-  state.activeDrawerTab = tabName === "layout" ? "layout" : "products";
-  const isProducts = state.activeDrawerTab === "products";
+  state.activeDrawerTab = tabName === DRAWER_TABS.LAYOUT ? DRAWER_TABS.LAYOUT : DRAWER_TABS.PRODUCTS;
+  const isProducts = state.activeDrawerTab === DRAWER_TABS.PRODUCTS;
 
   getEl("tab-btn-products").classList.toggle("is-active", isProducts);
   getEl("tab-btn-products").setAttribute("aria-selected", isProducts ? "true" : "false");
@@ -361,7 +417,9 @@ function renderInspector({ focusDrawer = false } = {}) {
 
   if (focusDrawer) {
     const focusTarget =
-      state.activeDrawerTab === "products" ? getEl("btn-open-add-product") : getEl("btn-inspector-close");
+      state.activeDrawerTab === DRAWER_TABS.PRODUCTS
+        ? getEl("btn-open-add-product")
+        : getEl("btn-inspector-close");
     if (focusTarget) {
       focusTarget.focus();
     }
@@ -568,7 +626,7 @@ async function ensureDemoSession() {
       await loadStoresAndRender();
       return;
     } catch (err) {
-      if (err.code !== ERROR_CODES.DEMO_EXPIRED && err.status !== 410) {
+      if (err.code !== ERROR_CODES.DEMO_EXPIRED && err.status !== HTTP_STATUS.GONE) {
         throw err;
       }
       setDemoSessionId(null);
@@ -841,7 +899,7 @@ function renderSearchResults(products, query) {
     btn.addEventListener("click", () => {
       triggerHaptic();
       panel.hidden = true;
-      selectShelfOnMap(product.shelf_number, { tab: "products", focusDrawer: true });
+      selectShelfOnMap(product.shelf_number, { tab: DRAWER_TABS.PRODUCTS, focusDrawer: true });
     });
 
     panel.appendChild(btn);
@@ -1043,7 +1101,7 @@ async function handleAddShelfSubmit(evt) {
       }
       store.shelves = [...(store.shelves || []), created];
       state.selectedShelfNumber = created.shelf_number;
-      state.activeDrawerTab = "layout";
+      state.activeDrawerTab = DRAWER_TABS.LAYOUT;
       closeModal("modal-add-shelf");
       getEl("form-add-shelf").reset();
       syncStoreDataToCanvas();
@@ -1125,7 +1183,7 @@ async function executeShelfDelete(store, shelfNumber, force) {
       triggerHaptic();
       showAlert(`Deleted Shelf #${shelfNumber}.`, ALERT_TYPES.SUCCESS);
     } catch (err) {
-      if (!force && err.status === 409 && err.code === ERROR_CODES.CONFLICT) {
+      if (!force && err.status === HTTP_STATUS.CONFLICT && err.code === ERROR_CODES.CONFLICT) {
         openConfirmModal({
           title: `Delete Non-Empty Shelf #${shelfNumber}?`,
           message:
@@ -1236,8 +1294,9 @@ function toggleEditMode() {
 }
 
 function suggestNextShelfNumber(store) {
+  const minNum = RUNTIME_CONFIG.shelf_limits.min_number;
   if (!store || !store.shelves || store.shelves.length === 0) {
-    return 1;
+    return minNum;
   }
   const maxNum = store.shelves.reduce((acc, item) => Math.max(acc, item.shelf_number), 0);
   return Math.min(RUNTIME_CONFIG.shelf_limits.max_number, maxNum + 1);
@@ -1245,6 +1304,11 @@ function suggestNextShelfNumber(store) {
 
 function bindTopBarEvents() {
   getEl("btn-alert-close").addEventListener("click", hideAlert);
+  getEl("btn-theme-toggle").addEventListener("click", () => {
+    const nextTheme = state.theme === THEME_MODES.DARK ? THEME_MODES.LIGHT : THEME_MODES.DARK;
+    triggerHaptic();
+    applyTheme(nextTheme, { persist: true });
+  });
   getEl("store-switcher").addEventListener("change", (evt) => {
     selectActiveStore(evt.target.value || null);
   });
@@ -1276,7 +1340,7 @@ function bindTopBarEvents() {
     const remainingSeconds =
       state.demoExpiresAtMs === null
         ? state.demoStatus.expires_in_seconds
-        : Math.max(0, Math.floor((state.demoExpiresAtMs - Date.now()) / 1000));
+        : Math.max(0, Math.floor((state.demoExpiresAtMs - Date.now()) / TIME_UNITS.MS_PER_SECOND));
     if (remainingSeconds <= 0) {
       showDemoLimitModal({
         title: "Demo Session Expired",
@@ -1306,8 +1370,8 @@ function bindSearchAndFloorEvents() {
     clearSearchState();
     getEl("product-search-input").focus();
   });
-  getEl("tab-btn-products").addEventListener("click", () => setDrawerTab("products"));
-  getEl("tab-btn-layout").addEventListener("click", () => setDrawerTab("layout"));
+  getEl("tab-btn-products").addEventListener("click", () => setDrawerTab(DRAWER_TABS.PRODUCTS));
+  getEl("tab-btn-layout").addEventListener("click", () => setDrawerTab(DRAWER_TABS.LAYOUT));
   getEl("btn-open-add-product").addEventListener("click", () => {
     const shelf = getSelectedShelf();
     if (!shelf) {
@@ -1424,6 +1488,15 @@ function bindDomEvents() {
 }
 
 async function bootApp() {
+  applyTheme(resolveInitialTheme(), { persist: false });
+  if (window.matchMedia) {
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    mediaQuery.addEventListener("change", (evt) => {
+      if (!getSavedTheme()) {
+        applyTheme(evt.matches ? THEME_MODES.DARK : THEME_MODES.LIGHT, { persist: false });
+      }
+    });
+  }
   bindDomEvents();
   setApiLifecycleHandlers({
     onDemoExpired: () => {
@@ -1468,13 +1541,14 @@ async function bootApp() {
 
   try {
     mapCanvas = new StoreMapCanvas(getEl("map-stage-container"), {
+      theme: state.theme,
       onSelectShelf: (shelfNumber) => {
-        const nextTab = state.isEditMode ? "layout" : "products";
+        const nextTab = state.isEditMode ? DRAWER_TABS.LAYOUT : DRAWER_TABS.PRODUCTS;
         selectShelfOnMap(shelfNumber, { tab: shelfNumber === null ? null : nextTab });
       },
       onOpenShelfProducts: (shelfNumber) => {
         triggerHaptic();
-        selectShelfOnMap(shelfNumber, { tab: "products", focusDrawer: true });
+        selectShelfOnMap(shelfNumber, { tab: DRAWER_TABS.PRODUCTS, focusDrawer: true });
       },
       onCommitShelfRect: handleShelfCommitRect,
     });

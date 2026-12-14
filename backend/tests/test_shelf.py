@@ -127,10 +127,12 @@ class TestShelf(unittest.TestCase):
         self.assertEqual(default_shelf.rotation, 180)
 
         missing: Any = None
-        for bad_shape in ("", "diamond", missing, 123):
+        bad_shapes: list[Any] = ["", "diamond", missing, 123]
+        for bad_shape in bad_shapes:
             with self.subTest(bad_shape=bad_shape), self.assertRaises(ValidationError):
                 make_shelf(1, shape=bad_shape)
 
-        for bad_rot in (-90, 45, 360, True, False, missing, "90"):
+        bad_rotations: list[Any] = [-90, 45, 360, True, False, missing, "90"]
+        for bad_rot in bad_rotations:
             with self.subTest(bad_rot=bad_rot), self.assertRaises(ValidationError):
                 make_shelf(1, rotation=bad_rot)
