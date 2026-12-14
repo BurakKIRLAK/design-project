@@ -65,12 +65,14 @@ include $(RETA_BASE)
 #       report
 # ===========================================================================
 
-TEST_CMD ?= $(if $(wildcard tests/run.sh),bash tests/run.sh,pytest)
 VENV_DIR ?= .venv
-PYTHON ?= python3
+PYTHON ?= $(if $(filter Windows_NT,$(OS)),python,python3)
 VENV_BIN := $(if $(filter Windows_NT,$(OS)),$(VENV_DIR)/Scripts,$(VENV_DIR)/bin)
 VENV_PIP := $(VENV_BIN)/pip
 VENV_PYTHON := $(VENV_BIN)/python
+VENV_EXE := $(if $(filter Windows_NT,$(OS)),$(VENV_BIN)/python.exe,$(VENV_BIN)/python)
+RUN_PYTHON := $(if $(wildcard $(VENV_EXE)),$(VENV_EXE),$(PYTHON))
+TEST_CMD ?= $(RUN_PYTHON) -m pytest
 VENV_UVICORN := $(VENV_BIN)/uvicorn
 API_PORT ?= 8000
 WEB_PORT ?= 3000
@@ -81,7 +83,8 @@ API_LOG_FILE := $(LOG_DIR)/api.log
 WEB_LOG_FILE := $(LOG_DIR)/web.log
 
 .PHONY: setup api web dev api-bg-up web-bg-up bg-up api-bg-down web-bg-down bg-down \
-	rebuild-api rebuild-web rebuild-a log-api log-web logs status seed
+	rebuild-api rebuild-web rebuild-a log-api log-web logs status seed \
+	migration new-migration test
 
 define stop_service
 	@stopped=0; \
@@ -305,9 +308,16 @@ logs:  ## Stream both background API and Web logs
 
 # === Database ===
 
+migration:  ## Apply pending SQLite .sql migrations
+	@$(RUN_PYTHON) -c "import runpy, sys; sys.path.insert(0, 'backend'); sys.argv = ['app.migrate', 'up']; runpy.run_module('app.migrate', run_name='__main__')"
+
+new-migration:  ## Generate next numbered .sql migration template (NAME=slug)
+	@$(RUN_PYTHON) -c "import runpy, sys; sys.path.insert(0, 'backend'); sys.argv = ['app.migrate', 'new', sys.argv[1]]; runpy.run_module('app.migrate', run_name='__main__')" "$(NAME)"
+
 seed:  ## Create or update initial manager account from .env
-	@if [ ! -x "$(VENV_PYTHON)" ]; then \
-		echo "Missing $(VENV_PYTHON). Run 'make setup' first."; \
-		exit 1; \
-	fi
-	@PYTHONPATH=backend $(VENV_PYTHON) -m app.seed
+	@$(RUN_PYTHON) -c "import runpy, sys; sys.path.insert(0, 'backend'); sys.argv = ['app.seed']; runpy.run_module('app.seed', run_name='__main__')"
+
+# === Testing ===
+
+test:  ## Run Python unit and API test suite
+	@$(RUN_PYTHON) -m pytest

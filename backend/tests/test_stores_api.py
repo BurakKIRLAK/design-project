@@ -106,6 +106,8 @@ class TestStoresApiPhase2(unittest.TestCase):
                     },
                 )
                 self.assertEqual(shelf1.status_code, 201)
+                self.assertEqual(shelf1.json()["shape"], "rectangle")
+                self.assertEqual(shelf1.json()["rotation"], 0)
 
                 shelf2 = client.post(
                     f"{API_V1_PREFIX}/stores/{store_id}/shelves",
@@ -114,9 +116,13 @@ class TestStoresApiPhase2(unittest.TestCase):
                         "shelf_number": 2,
                         "label": "Snacks",
                         "rect": {"x": 8.0, "y": 1.0, "width": 4.0, "height": 2.0},
+                        "shape": "capsule",
+                        "rotation": 90,
                     },
                 )
                 self.assertEqual(shelf2.status_code, 201)
+                self.assertEqual(shelf2.json()["shape"], "capsule")
+                self.assertEqual(shelf2.json()["rotation"], 90)
 
                 # Shrinking store below shelf 2 right edge (12.0) fails cleanly.
                 bad_shrink = client.patch(
@@ -133,10 +139,28 @@ class TestStoresApiPhase2(unittest.TestCase):
                     json={
                         "label": "Dry Snacks",
                         "rect": {"x": 6.0, "y": 1.0, "width": 3.0, "height": 2.0},
+                        "shape": "triangle",
+                        "rotation": 180,
                     },
                 )
                 self.assertEqual(moved_shelf2.status_code, 200)
                 self.assertEqual(moved_shelf2.json()["label"], "Dry Snacks")
+                self.assertEqual(moved_shelf2.json()["shape"], "triangle")
+                self.assertEqual(moved_shelf2.json()["rotation"], 180)
+
+                bad_shelf_shape = client.post(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves",
+                    headers=headers,
+                    json={
+                        "shelf_number": 9,
+                        "label": "Invalid Shape",
+                        "rect": {"x": 0.0, "y": 10.0, "width": 2.0, "height": 1.0},
+                        "shape": "star",
+                        "rotation": 45,
+                    },
+                )
+                self.assertEqual(bad_shelf_shape.status_code, 422)
+                self.assertEqual(bad_shelf_shape.json()["code"], ERR_CODE_VALIDATION)
 
                 prod = client.post(
                     f"{API_V1_PREFIX}/stores/{store_id}/products",
@@ -149,6 +173,8 @@ class TestStoresApiPhase2(unittest.TestCase):
                     },
                 )
                 self.assertEqual(prod.status_code, 201)
+                self.assertEqual(prod.json()["pos_x"], 0.5)
+                self.assertEqual(prod.json()["pos_y"], 0.5)
                 product_id = prod.json()["product_id"]
 
                 dup_barcode = client.post(
@@ -174,10 +200,25 @@ class TestStoresApiPhase2(unittest.TestCase):
                 moved_prod = client.patch(
                     f"{API_V1_PREFIX}/stores/{store_id}/products/{product_id}",
                     headers=headers,
-                    json={"shelf_number": 2, "name": "100% Organic Milk Updated"},
+                    json={
+                        "shelf_number": 2,
+                        "name": "100% Organic Milk Updated",
+                        "pos_x": 0.25,
+                        "pos_y": 0.85,
+                    },
                 )
                 self.assertEqual(moved_prod.status_code, 200)
                 self.assertEqual(moved_prod.json()["shelf_number"], 2)
+                self.assertEqual(moved_prod.json()["pos_x"], 0.25)
+                self.assertEqual(moved_prod.json()["pos_y"], 0.85)
+
+                bad_prod_pos = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}/products/{product_id}",
+                    headers=headers,
+                    json={"pos_x": 1.5},
+                )
+                self.assertEqual(bad_prod_pos.status_code, 422)
+                self.assertEqual(bad_prod_pos.json()["code"], ERR_CODE_VALIDATION)
 
                 search_literal_pct = client.get(
                     f"{API_V1_PREFIX}/stores/{store_id}/products/search",
@@ -362,6 +403,13 @@ class TestStoresApiPhase2(unittest.TestCase):
                 s1_headers = {HEADER_DEMO_SESSION: s1_resp.json()["session_id"]}
                 s2_headers = {HEADER_DEMO_SESSION: s2_resp.json()["session_id"]}
 
+                demo_store = client.get(f"{API_V1_PREFIX}/stores/demo-central", headers=s1_headers)
+                self.assertEqual(demo_store.status_code, 200)
+                demo_shelves = {s["shelf_number"]: s for s in demo_store.json()["shelves"]}
+                self.assertEqual(demo_shelves[2]["shape"], "capsule")
+                self.assertEqual(demo_shelves[3]["rotation"], 90)
+                self.assertEqual(demo_shelves[1]["products"][0]["pos_y"], 0.75)
+
                 # Same barcode allowed across separate demo sessions.
                 for headers in (s1_headers, s2_headers):
                     add_resp = client.post(
@@ -372,9 +420,13 @@ class TestStoresApiPhase2(unittest.TestCase):
                             "barcode": "8690888777666",
                             "expiration_date": "2027-08-01",
                             "shelf_number": 1,
+                            "pos_x": 0.2,
+                            "pos_y": 0.3,
                         },
                     )
                     self.assertEqual(add_resp.status_code, 201)
+                    self.assertEqual(add_resp.json()["pos_x"], 0.2)
+                    self.assertEqual(add_resp.json()["pos_y"], 0.3)
                     self.assertEqual(
                         add_resp.json()["demo_status"]["remaining_edits"],
                         DEMO_MAX_EDITS - 1,

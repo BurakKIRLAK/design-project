@@ -72,7 +72,7 @@
 - [x] Always explain blocked actions clearly in B2 English (for example: *"Switch to Edit Mode to move shelves"* or *"Remove products before deleting this shelf"*).
 - [x] Add loading badges, delete confirmation popups, clear success/error alerts, and optional light mobile vibration on key touch actions.
 
-## Phase 5: Code Audits, Testing, Docker, Hosting & Final Docs
+## Phase 5: Code Audits & Architecture Docs
 - [x] Run a **Constants & Magic Literal Audit** across Python and JS files to move hidden hardcoded values into `constants.py` or `constants.js` and verify client-server sync.
 - [x] Run a **Centralization & Standardization (SSOT) Audit** to merge duplicate helpers, scattered env/log calls, and uneven error/response formats into shared modules without breaking API contracts or business logic.
 - [x] Run a **Cross-Layer & Protocol Sync Audit** to verify that all JSON field names, date formats, validation rules, error codes, and response handlers match 100% between Python `schemas.py` and JS `api.js` with zero silent mismatches.
@@ -81,10 +81,35 @@
 - [x] Run a **Bug & Security Code Review** across all backend and frontend files to fix logic bugs, silent failures, memory leaks, infinite loops, race conditions, and security flaws.
 - [x] Run a **UI/UX, Touch, Responsive Clamping & Sync Audit** across portrait phones, tablets, and wide monitors to test Safe Area margins, max-width limits, thumb-zone controls, DPI sharpness, multi-touch conflicts, virtual keyboards, spam clicks, and failed request recovery.
 - [x] Run a **Performance & Hot-Path Audit** on frequently used paths (canvas drawing, debounced search, SQLite batched loading, and RAM demo cleanup) to cut CPU/RAM waste without over-complicating simple CRUD code.
-- [ ] Containerize the Python backend with **Docker**: create a lightweight `Dockerfile` (based on `python:3.12-slim`, `--no-cache-dir`, non-root user), a `.dockerignore`, and a `docker-compose.yml` running `uvicorn` with `--workers 1`, `.env` config, `/health` check, and a **persistent Docker volume** for the SQLite database file so container rebuilds never lose data.
+- [x] Write `ARCHITECTURE.md` in short, clear B2 English containing the OOP UML class diagram (`Supermarket`, `Shelf`, `Product`, `User`), data flow (RAM Demo vs. SQLite DB), and API structure.
+
+## Phase 6: SQL Migrations, Minimalist UI/UX, Themes, Shelf Shapes & Product Placement
+- [x] **Separate `.sql` Files & SQLite Migration System:**
+  - Move all SQL table definitions and runtime SQL queries out of Python strings into dedicated `.sql` files (`backend/sql/migrations/` and `backend/sql/queries/`), loading and caching query files once at startup so hot paths do zero extra disk reads.
+  - Build a lightweight, transactional SQLite migration runner (`migrate.py`) tracked by a `schema_migrations` table (`version`, `filename`, `checksum`, `applied_at`) with `PRAGMA foreign_keys=ON`.
+  - Move the base schema (`users`, `supermarkets`, `shelves`, `products`, indexes, and composite constraints) into `001_initial_schema.sql`, and put the new fields (`shape`, `rotation`, `pos_x`, `pos_y`) into `002_shelf_shapes_and_product_positions.sql`.
+  - Add a root `Makefile` with `make migration` (apply pending `.sql` migrations), `make new-migration` (generate the next numbered `.sql` template), and `make test` (delegating to Python CLI modules so Windows/Docker/CI all work reliably).
+  - Ensure FastAPI startup and `pytest` in-memory/test databases initialize from the exact same `.sql` migration pipeline.
+- [x] **Backend Support for Shelf Shapes, Rotation & Product Positions:**
+  - Add `shape` (`"rectangle"`, `"circle"`, `"triangle"`, `"capsule"`, defined in `constants.py` and shared via `/config`) and `rotation` (`0`, `90`, `180`, `270`) to `Shelf` OOP model, `schemas.py`, RAM Demo, and SQL queries.
+  - Add relative shelf product coordinates `pos_x`, `pos_y` (`0.0` to `1.0` inside the shelf, defaulting to `0.5`, with `pos_y >= 0.5` representing **Front / Aisle side** and `pos_y < 0.5` representing **Back side**) to `Product` OOP model, `schemas.py`, RAM Demo, and SQL queries.
+  - Update Phase 1 & Phase 2 unit/API tests to verify migrations, new fields, and backward-compatible defaults.
+- [ ] **Supermarket Color System & Light/Dark Theme Tokens:** Define one cohesive supermarket palette (Fresh Emerald Green primary + Neutral Slate surfaces/borders + Amber/Crimson expiry accents) with exact Light and Dark shades in central CSS custom properties (`:root` / `[data-theme="dark"]`) and a single `getThemeColors()` helper in `constants.js`. Remove all hardcoded hex colors and magic UI numbers from CSS, `canvas.js`, and `ui.js`.
+- [ ] **Theme Switcher & Persistence:** Add a clean Light/Dark toggle button in the top bar (respecting `prefers-color-scheme` by default, saving choice in `localStorage`) that smoothly updates DOM styles and redraws the Konva floor/shelf layers.
+- [ ] **Minimalist UI Redesign:** Compact the top bar, form inputs, and action buttons into a sleek, airy, low-clutter layout using central spacing/radius/size constants (smaller, crisp icon+label buttons on desktop and a slim floating bottom control pill on mobile while keeping touch hit-areas comfortable).
+- [ ] **Multi-Shape Shelf Rendering on Konva.js:** Render shelves as `rectangle`, `circle`, `triangle`, or `capsule` inside their `(x, y, width, height)` bounding box with `rotation`, clear **Front Edge** indicator stripe, and shape-aware label/button centering (e.g., triangle centroid) so text never overflows edges.
+- [ ] **Smart Shelf Dragging & Layout Helpers:**
+  - Show temporary dashed alignment guide lines while dragging near other shelves' edges/centers.
+  - Show real-time red dashed boundary/overlap preview *during* drag/resize before dropping, plus a subtle live `(x, y · w×h)` HUD chip.
+  - Add quick 90° Rotate, Duplicate Shelf (empty copy), Snap-to-Grid toggle, "Fit Map to Screen" button, meter ruler ticks along store edges, keyboard arrow-key nudging (`0.5m` / `Shift` fine step), and single-step **Undo Last Move**.
+- [ ] **Visual Front/Back Product Placement Inside Shelves:**
+  - Inside the shelf drawer/panel, add an interactive **2D Top-Down Shelf Mini-Map** divided clearly into **Back Row** and **Front Row** (with Left/Center/Right visual slots) where users can tap or drag product pins to position items visually, plus quick `Front` / `Back` filter tabs and a one-tap **Swap Front ↔ Back** action for easy stock rotation.
+  - On the main 2D store map (when zoomed in / LOD threshold from `constants.js`), display mini color-coded product dots at their relative `pos_x, pos_y` positions inside each shelf so Front vs. Back items and expiry alerts are visible at a glance.
+- [ ] **UX Polish & Feedback:** Add subtle non-blocking toast notifications, clean empty-state prompts for empty stores/shelves, and keyboard shortcuts (`Esc` to close drawer, `Ctrl+Z` to undo layout change, `Delete` with confirm).
+
+## FINAL: Docker, Hosting & Final Docs
+- [ ] Containerize the Python backend with **Docker**: create a lightweight `Dockerfile` (based on `python:3.12-slim`, `--no-cache-dir`, non-root user), a `.dockerignore`, and a `docker-compose.yml` running pending SQL migrations (`make migration` / migration CLI) against the **persistent Docker volume** before starting `uvicorn` with `--workers 1`, `.env` config, and `/health` check.
 - [ ] Deploy the Dockerized backend on the 1GB RAM server and verify low RAM/disk usage and persistent SQLite data across container restarts.
 - [ ] Host the responsive frontend on Vercel with a free `.vercel.app` domain and verify cross-origin `X-Demo-Session` and JWT auth on desktop and mobile Safari/Chrome.
-- [x] Write `ARCHITECTURE.md` in short, clear B2 English containing the OOP UML class diagram (`Supermarket`, `Shelf`, `Product`, `User`), data flow (RAM Demo vs. SQLite DB), and API structure.
-- [ ] Write `README.md` in short, clear B2 English containing only project overview, quick Docker/local setup steps, live demo link, and screenshots (no duplicate architecture text).
-- [ ] Run a **Docs & Roadmap Sync Audit** to remove duplicated or outdated notes across `README.md`, `ARCHITECTURE.md`, and `ROADMAP.md`, remove broken file links, and mark `[x]` only on 100% working, tested tasks.
-```
+- [ ] Write `README.md` in short, clear B2 English containing only project overview, quick Docker/local setup steps (`make migration`, etc.), live demo link, and screenshots (no duplicate architecture text).
+- [ ] Run a **Docs & Roadmap Sync Audit** to update `ARCHITECTURE.md` (with `.sql` migration structure, shelf shape/rotation, and product position fields), remove duplicated or outdated notes across `README.md`, `ARCHITECTURE.md`, and `ROADMAP.md`, remove broken file links, and mark `[x]` only on 100% working, tested tasks.

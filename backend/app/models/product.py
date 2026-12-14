@@ -6,13 +6,18 @@ from dataclasses import dataclass
 from datetime import date
 
 from app.constants import (
+    DEFAULT_PRODUCT_POS_X,
+    DEFAULT_PRODUCT_POS_Y,
     ERR_INVALID_TYPE,
     EXPIRY_WARNING_DAYS,
     MAX_ID_LENGTH,
     MAX_NAME_LENGTH,
+    MAX_PRODUCT_POS,
     MAX_SHELF_NUMBER,
+    MIN_PRODUCT_POS,
     MIN_SHELF_NUMBER,
     MIN_TEXT_LENGTH,
+    PRODUCT_FRONT_ROW_THRESHOLD,
 )
 from app.exceptions import ValidationError
 from app.utils import (
@@ -21,6 +26,7 @@ from app.utils import (
     normalize_barcode,
     parse_iso_date,
     validate_int_in_range,
+    validate_number_in_range,
     validate_text,
 )
 
@@ -34,6 +40,8 @@ class ProductSpec:
     barcode: str
     expiration_date: str | date
     shelf_number: int
+    pos_x: float = DEFAULT_PRODUCT_POS_X
+    pos_y: float = DEFAULT_PRODUCT_POS_Y
 
 
 class Product:
@@ -53,6 +61,8 @@ class Product:
         self._barcode = normalize_barcode(spec.barcode)
         self._expiration_date = parse_iso_date(spec.expiration_date)
         self._shelf_number = self._validate_shelf_number(spec.shelf_number)
+        self._pos_x = self._validate_pos(spec.pos_x, "pos_x")
+        self._pos_y = self._validate_pos(spec.pos_y, "pos_y")
 
     @property
     def product_id(self) -> str:
@@ -99,6 +109,30 @@ class Product:
         """Update assigned shelf number."""
         self._shelf_number = self._validate_shelf_number(value)
 
+    @property
+    def pos_x(self) -> float:
+        """Return relative horizontal shelf coordinate."""
+        return self._pos_x
+
+    @pos_x.setter
+    def pos_x(self, value: float) -> None:
+        """Update relative horizontal coordinate."""
+        self._pos_x = self._validate_pos(value, "pos_x")
+
+    @property
+    def pos_y(self) -> float:
+        """Return relative depth shelf coordinate."""
+        return self._pos_y
+
+    @pos_y.setter
+    def pos_y(self, value: float) -> None:
+        """Update relative depth coordinate."""
+        self._pos_y = self._validate_pos(value, "pos_y")
+
+    def is_front_row(self) -> bool:
+        """Return True when placed at front."""
+        return self._pos_y >= PRODUCT_FRONT_ROW_THRESHOLD
+
     def days_until_expiry(self, reference_date: date | None = None) -> int:
         """Calculate days until expiry."""
         ref_date = date.today() if reference_date is None else parse_iso_date(reference_date)
@@ -121,4 +155,11 @@ class Product:
             value,
             "shelf_number",
             NumericBounds(MIN_SHELF_NUMBER, MAX_SHELF_NUMBER),
+        )
+
+    def _validate_pos(self, value: object, field_name: str) -> float:
+        return validate_number_in_range(
+            value,
+            field_name,
+            NumericBounds(MIN_PRODUCT_POS, MAX_PRODUCT_POS),
         )

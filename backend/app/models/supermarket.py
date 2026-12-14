@@ -57,6 +57,8 @@ class ProductUpdateSpec:
     barcode: str | None = None
     expiration_date: str | date | None = None
     shelf_number: int | None = None
+    pos_x: float | None = None
+    pos_y: float | None = None
 
 
 class Supermarket:
@@ -234,6 +236,8 @@ class Supermarket:
                     else spec.expiration_date
                 ),
                 shelf_number=target_shelf_number,
+                pos_x=current_product.pos_x if spec.pos_x is None else spec.pos_x,
+                pos_y=current_product.pos_y if spec.pos_y is None else spec.pos_y,
             )
         )
         target_shelf = self.get_shelf(candidate.shelf_number)
@@ -253,6 +257,8 @@ class Supermarket:
         current_product.name = candidate.name
         current_product.barcode = candidate.barcode
         current_product.expiration_date = candidate.expiration_date
+        current_product.pos_x = candidate.pos_x
+        current_product.pos_y = candidate.pos_y
         if barcode_changed:
             self._barcodes.discard(old_barcode)
             self._barcodes.add(candidate.barcode)

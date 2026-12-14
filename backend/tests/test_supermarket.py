@@ -180,12 +180,25 @@ class TestSupermarket(unittest.TestCase):
 
         moved = store.update_product(
             "p1",
-            ProductUpdateSpec(name="Moved Milk", barcode="869000000009", shelf_number=2),
+            ProductUpdateSpec(
+                name="Moved Milk",
+                barcode="869000000009",
+                shelf_number=2,
+                pos_x=0.2,
+                pos_y=0.85,
+            ),
         )
         self.assertEqual(moved.shelf_number, 2)
+        self.assertEqual(moved.pos_x, 0.2)
+        self.assertEqual(moved.pos_y, 0.85)
         self.assertFalse(store.get_shelf(1).has_products())
         self.assertTrue(store.has_barcode("869000000009"))
         self.assertFalse(store.has_barcode("869000000001"))
+
+        updated_same_shelf = store.update_product("p1", ProductUpdateSpec(pos_y=0.15))
+        self.assertEqual(updated_same_shelf.pos_x, 0.2)
+        self.assertEqual(updated_same_shelf.pos_y, 0.15)
+        self.assertFalse(updated_same_shelf.is_front_row())
 
     def test_geometry_value_object_limits_and_invalid_types(self) -> None:
         bad_num: Any = True

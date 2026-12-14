@@ -104,6 +104,8 @@ def _product_to_response(
         barcode=product.barcode,
         expiration_date=product.expiration_date,
         shelf_number=product.shelf_number,
+        pos_x=product.pos_x,
+        pos_y=product.pos_y,
         demo_status=demo_status,
     )
 
@@ -119,6 +121,8 @@ def _shelf_to_response(
         y=shelf.y,
         width=shelf.width,
         height=shelf.height,
+        shape=shelf.shape,
+        rotation=shelf.rotation,
         products=[_product_to_response(product) for product in shelf.products],
         demo_status=demo_status,
     )
@@ -273,6 +277,8 @@ class StoreService:
                     width=payload.rect.width,
                     height=payload.rect.height,
                 ),
+                shape=payload.shape,
+                rotation=payload.rotation,
             )
         )
         if target.actor.is_demo:
@@ -294,8 +300,13 @@ class StoreService:
         return _shelf_to_response(created)
 
     async def update_shelf(self, target: ShelfTarget, payload: ShelfUpdate) -> ShelfResponse:
-        """Update shelf geometry or label."""
-        if payload.label is None and payload.rect is None:
+        """Update shelf geometry, shape, rotation, or label."""
+        if (
+            payload.label is None
+            and payload.rect is None
+            and payload.shape is None
+            and payload.rotation is None
+        ):
             raise ValidationError(ERR_EMPTY_UPDATE)
 
         if target.actor.is_demo:
@@ -347,6 +358,8 @@ class StoreService:
                 barcode=payload.barcode,
                 expiration_date=payload.expiration_date,
                 shelf_number=payload.shelf_number,
+                pos_x=payload.pos_x,
+                pos_y=payload.pos_y,
             )
         )
         if target.actor.is_demo:
@@ -380,6 +393,8 @@ class StoreService:
             and payload.barcode is None
             and payload.expiration_date is None
             and payload.shelf_number is None
+            and payload.pos_x is None
+            and payload.pos_y is None
         ):
             raise ValidationError(ERR_EMPTY_UPDATE)
 
@@ -388,6 +403,8 @@ class StoreService:
             barcode=payload.barcode,
             expiration_date=payload.expiration_date,
             shelf_number=payload.shelf_number,
+            pos_x=payload.pos_x,
+            pos_y=payload.pos_y,
         )
         if target.actor.is_demo:
 
@@ -537,4 +554,8 @@ class StoreService:
             )
         if payload.label is not None:
             shelf.label = payload.label
+        if payload.shape is not None:
+            shelf.shape = payload.shape
+        if payload.rotation is not None:
+            shelf.rotation = payload.rotation
         return shelf

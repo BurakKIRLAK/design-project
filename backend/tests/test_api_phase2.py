@@ -17,6 +17,8 @@ from app.constants import (
     ERR_CODE_VALIDATION,
     EXPIRY_WARNING_DAYS,
     GRID_SNAP_STEP_M,
+    VALID_SHELF_ROTATIONS,
+    VALID_SHELF_SHAPES,
 )
 from app.main import create_app
 from app.seed import run_seed
@@ -46,6 +48,8 @@ class TestApiPhase2(unittest.TestCase):
                 self.assertEqual(body["grid_snap_step_m"], GRID_SNAP_STEP_M)
                 self.assertEqual(body["expiry_warning_days"], EXPIRY_WARNING_DAYS)
                 self.assertEqual(body["demo_limits"]["max_edits"], DEMO_MAX_EDITS)
+                self.assertEqual(body["shelf_limits"]["shapes"], list(VALID_SHELF_SHAPES))
+                self.assertEqual(body["shelf_limits"]["rotations"], list(VALID_SHELF_ROTATIONS))
 
                 disallowed = client.options(
                     f"{API_V1_PREFIX}/config",

@@ -145,6 +145,8 @@ export const RUNTIME_CONFIG = {
     max_height_m: 50.0,
     min_number: 1,
     max_number: 9999,
+    shapes: ["rectangle", "circle", "triangle", "capsule"],
+    rotations: [0, 90, 180, 270],
   },
   barcode_limits: {
     min_length: 8,

@@ -18,6 +18,27 @@ MIN_SHELF_NUMBER = 1
 MAX_SHELF_NUMBER = 9999
 ALLOW_SHELF_OVERLAP = False
 
+SHELF_SHAPE_RECTANGLE = "rectangle"
+SHELF_SHAPE_CIRCLE = "circle"
+SHELF_SHAPE_TRIANGLE = "triangle"
+SHELF_SHAPE_CAPSULE = "capsule"
+VALID_SHELF_SHAPES = (
+    SHELF_SHAPE_RECTANGLE,
+    SHELF_SHAPE_CIRCLE,
+    SHELF_SHAPE_TRIANGLE,
+    SHELF_SHAPE_CAPSULE,
+)
+DEFAULT_SHELF_SHAPE = SHELF_SHAPE_RECTANGLE
+
+VALID_SHELF_ROTATIONS = (0, 90, 180, 270)
+DEFAULT_SHELF_ROTATION = 0
+
+MIN_PRODUCT_POS = 0.0
+MAX_PRODUCT_POS = 1.0
+DEFAULT_PRODUCT_POS_X = 0.5
+DEFAULT_PRODUCT_POS_Y = 0.5
+PRODUCT_FRONT_ROW_THRESHOLD = 0.5
+
 DATE_FORMAT = "%Y-%m-%d"
 ISO_DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 EXPIRY_WARNING_DAYS = 7
@@ -48,6 +69,12 @@ ERR_INVALID_DATE = "Date '{value}' must match YYYY-MM-DD."
 ERR_INVALID_BARCODE = "Barcode '{value}' must contain 8 to 14 digits."
 ERR_INVALID_USERNAME = "Username '{value}' contains unsupported characters."
 ERR_INVALID_ROLE = "Role '{value}' is not supported."
+ERR_INVALID_SHELF_SHAPE = "Shelf shape '{value}' is not supported."
+ERR_INVALID_SHELF_ROTATION = "Shelf rotation '{value}' must be 0, 90, 180, or 270."
+ERR_INVALID_MIGRATION_FILE = "Migration filename '{filename}' must match NNN_name.sql."
+ERR_DUPLICATE_MIGRATION_VERSION = "Duplicate migration version {version}."
+ERR_MIGRATION_CHECKSUM = "Checksum mismatch for applied migration '{filename}'."
+ERR_INVALID_MIGRATION_NAME = "Migration name must contain alphanumeric characters."
 ERR_INVALID_GRID_STEP = "Grid step must be greater than zero."
 ERR_SHELF_OUT_OF_BOUNDS = "Shelf {shelf_number} exceeds store boundaries."
 ERR_SHELF_OVERLAP = "Shelf {shelf_number} overlaps another shelf."

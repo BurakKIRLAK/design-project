@@ -31,6 +31,7 @@ from app.models import (
     SupermarketSpec,
 )
 from app.storage.database import DatabaseManager
+from app.storage.sql_loader import get_query
 from app.utils import format_iso_date
 
 
@@ -56,11 +57,7 @@ class StoreRepository:
     async def create_supermarket(self, store: Supermarket, owner_user_id: str) -> Supermarket:
         """Insert supermarket for owner."""
         now_iso = datetime.now(UTC).isoformat()
-        query = (
-            "INSERT INTO supermarkets "
-            "(supermarket_id, owner_user_id, name, location, width, height, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)"
-        )
+        query = get_query("stores/insert.sql")
         async with self._db.transaction() as conn:
             await conn.execute(
                 query,
@@ -81,8 +78,7 @@ class StoreRepository:
         async with self._db.connection() as conn:
             store_rows = await self._fetch_all(
                 conn,
-                "SELECT supermarket_id, name, location, width, height "
-                "FROM supermarkets WHERE owner_user_id = ? ORDER BY created_at ASC",
+                get_query("stores/list_by_owner.sql"),
                 (owner_user_id,),
             )
             if not store_rows:
@@ -92,16 +88,12 @@ class StoreRepository:
             placeholders = ",".join("?" for _ in store_ids)
             shelf_rows = await self._fetch_all(
                 conn,
-                "SELECT supermarket_id, shelf_number, label, x, y, width, height "
-                f"FROM shelves WHERE supermarket_id IN ({placeholders}) "
-                "ORDER BY shelf_number ASC",
+                get_query("shelves/list_by_stores.sql").format(placeholders=placeholders),
                 tuple(store_ids),
             )
             product_rows = await self._fetch_all(
                 conn,
-                "SELECT product_id, supermarket_id, shelf_number, name, barcode, expiration_date "
-                f"FROM products WHERE supermarket_id IN ({placeholders}) "
-                "ORDER BY name ASC",
+                get_query("products/list_by_stores.sql").format(placeholders=placeholders),
                 tuple(store_ids),
             )
 
@@ -112,8 +104,7 @@ class StoreRepository:
         async with self._db.connection() as conn:
             store_rows = await self._fetch_all(
                 conn,
-                "SELECT supermarket_id, name, location, width, height "
-                "FROM supermarkets WHERE supermarket_id = ? AND owner_user_id = ?",
+                get_query("stores/get_by_id.sql"),
                 (supermarket_id, owner_user_id),
             )
             if not store_rows:
@@ -121,14 +112,12 @@ class StoreRepository:
 
             shelf_rows = await self._fetch_all(
                 conn,
-                "SELECT supermarket_id, shelf_number, label, x, y, width, height "
-                "FROM shelves WHERE supermarket_id = ? ORDER BY shelf_number ASC",
+                get_query("shelves/list_by_store.sql"),
                 (supermarket_id,),
             )
             product_rows = await self._fetch_all(
                 conn,
-                "SELECT product_id, supermarket_id, shelf_number, name, barcode, expiration_date "
-                "FROM products WHERE supermarket_id = ? ORDER BY name ASC",
+                get_query("products/list_by_store.sql"),
                 (supermarket_id,),
             )
 
@@ -136,10 +125,7 @@ class StoreRepository:
 
     async def update_supermarket(self, store: Supermarket, owner_user_id: str) -> Supermarket:
         """Update owned supermarket metadata and size."""
-        query = (
-            "UPDATE supermarkets SET name = ?, location = ?, width = ?, height = ? "
-            "WHERE supermarket_id = ? AND owner_user_id = ?"
-        )
+        query = get_query("stores/update.sql")
         async with self._db.transaction() as conn:
             cursor = await conn.execute(
                 query,
@@ -162,7 +148,7 @@ class StoreRepository:
         """Delete owned supermarket and children."""
         async with self._db.transaction() as conn:
             async with conn.execute(
-                "SELECT 1 FROM supermarkets WHERE supermarket_id = ? AND owner_user_id = ?",
+                get_query("stores/exists_for_owner.sql"),
                 (supermarket_id, owner_user_id),
             ) as cursor:
                 if await cursor.fetchone() is None:
@@ -171,21 +157,17 @@ class StoreRepository:
                     )
             # Clear products first due to ON DELETE RESTRICT from shelves.
             await conn.execute(
-                "DELETE FROM products WHERE supermarket_id = ?",
+                get_query("products/delete_by_store.sql"),
                 (supermarket_id,),
             )
             await conn.execute(
-                "DELETE FROM supermarkets WHERE supermarket_id = ? AND owner_user_id = ?",
+                get_query("stores/delete.sql"),
                 (supermarket_id, owner_user_id),
             )
 
     async def add_shelf(self, supermarket_id: str, shelf: Shelf) -> Shelf:
         """Insert shelf into supermarket."""
-        query = (
-            "INSERT INTO shelves "
-            "(supermarket_id, shelf_number, label, x, y, width, height) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)"
-        )
+        query = get_query("shelves/insert.sql")
         try:
             async with self._db.transaction() as conn:
                 await conn.execute(
@@ -198,6 +180,8 @@ class StoreRepository:
                         shelf.y,
                         shelf.width,
                         shelf.height,
+                        shelf.shape,
+                        shelf.rotation,
                     ),
                 )
         except sqlite3.IntegrityError as err:
@@ -207,11 +191,8 @@ class StoreRepository:
         return shelf
 
     async def update_shelf(self, supermarket_id: str, shelf: Shelf) -> Shelf:
-        """Update shelf label and geometry."""
-        query = (
-            "UPDATE shelves SET label = ?, x = ?, y = ?, width = ?, height = ? "
-            "WHERE supermarket_id = ? AND shelf_number = ?"
-        )
+        """Update shelf label, shape, rotation, and geometry."""
+        query = get_query("shelves/update.sql")
         async with self._db.transaction() as conn:
             cursor = await conn.execute(
                 query,
@@ -221,6 +202,8 @@ class StoreRepository:
                     shelf.y,
                     shelf.width,
                     shelf.height,
+                    shelf.shape,
+                    shelf.rotation,
                     supermarket_id,
                     shelf.shelf_number,
                 ),
@@ -236,12 +219,12 @@ class StoreRepository:
         async with self._db.transaction() as conn:
             if force:
                 await conn.execute(
-                    "DELETE FROM products WHERE supermarket_id = ? AND shelf_number = ?",
+                    get_query("products/delete_by_shelf.sql"),
                     (supermarket_id, shelf_number),
                 )
             try:
                 cursor = await conn.execute(
-                    "DELETE FROM shelves WHERE supermarket_id = ? AND shelf_number = ?",
+                    get_query("shelves/delete.sql"),
                     (supermarket_id, shelf_number),
                 )
             except sqlite3.IntegrityError as err:
@@ -257,11 +240,7 @@ class StoreRepository:
     async def add_product(self, ref: StoreProductRef) -> Product:
         """Insert product with store barcode uniqueness."""
         product = ref.product
-        query = (
-            "INSERT INTO products "
-            "(product_id, supermarket_id, shelf_number, name, barcode, expiration_date) "
-            "VALUES (?, ?, ?, ?, ?, ?)"
-        )
+        query = get_query("products/insert.sql")
         try:
             async with self._db.transaction() as conn:
                 await conn.execute(
@@ -273,6 +252,8 @@ class StoreRepository:
                         product.name,
                         product.barcode,
                         format_iso_date(product.expiration_date),
+                        product.pos_x,
+                        product.pos_y,
                     ),
                 )
         except sqlite3.IntegrityError as err:
@@ -288,10 +269,7 @@ class StoreRepository:
     async def update_product(self, ref: StoreProductRef) -> Product:
         """Update product fields in store."""
         product = ref.product
-        query = (
-            "UPDATE products SET shelf_number = ?, name = ?, barcode = ?, expiration_date = ? "
-            "WHERE supermarket_id = ? AND product_id = ?"
-        )
+        query = get_query("products/update.sql")
         try:
             async with self._db.transaction() as conn:
                 cursor = await conn.execute(
@@ -301,6 +279,8 @@ class StoreRepository:
                         product.name,
                         product.barcode,
                         format_iso_date(product.expiration_date),
+                        product.pos_x,
+                        product.pos_y,
                         ref.supermarket_id,
                         product.product_id,
                     ),
@@ -323,7 +303,7 @@ class StoreRepository:
         """Delete product from store."""
         async with self._db.transaction() as conn:
             cursor = await conn.execute(
-                "DELETE FROM products WHERE supermarket_id = ? AND product_id = ?",
+                get_query("products/delete_by_id.sql"),
                 (supermarket_id, product_id),
             )
         if cursor.rowcount == 0:
@@ -338,18 +318,14 @@ class StoreRepository:
             if not cleaned:
                 rows = await self._fetch_all(
                     conn,
-                    "SELECT product_id, shelf_number, name, barcode, expiration_date "
-                    "FROM products WHERE supermarket_id = ? ORDER BY name ASC",
+                    get_query("products/search_all.sql"),
                     (supermarket_id,),
                 )
             else:
                 pattern = f"%{_escape_like(cleaned.lower())}%"
                 rows = await self._fetch_all(
                     conn,
-                    "SELECT product_id, shelf_number, name, barcode, expiration_date "
-                    "FROM products WHERE supermarket_id = ? "
-                    "AND (LOWER(name) LIKE ? ESCAPE '\\' OR barcode LIKE ? ESCAPE '\\') "
-                    "ORDER BY name ASC",
+                    get_query("products/search_by_term.sql"),
                     (supermarket_id, pattern, pattern),
                 )
 
@@ -385,6 +361,8 @@ class StoreRepository:
                     width=float(row["width"]),
                     height=float(row["height"]),
                 ),
+                shape=str(row["shape"]),
+                rotation=int(row["rotation"]),
             )
         )
 
@@ -396,6 +374,8 @@ class StoreRepository:
                 barcode=str(row["barcode"]),
                 expiration_date=str(row["expiration_date"]),
                 shelf_number=int(row["shelf_number"]),
+                pos_x=float(row["pos_x"]),
+                pos_y=float(row["pos_y"]),
             )
         )
 

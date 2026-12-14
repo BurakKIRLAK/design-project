@@ -6,6 +6,8 @@ import unittest
 from typing import Any
 
 from app.constants import (
+    DEFAULT_SHELF_ROTATION,
+    DEFAULT_SHELF_SHAPE,
     MAX_LABEL_LENGTH,
     MAX_SHELF_HEIGHT_M,
     MAX_SHELF_NUMBER,
@@ -13,6 +15,8 @@ from app.constants import (
     MIN_SHELF_HEIGHT_M,
     MIN_SHELF_NUMBER,
     MIN_SHELF_WIDTH_M,
+    VALID_SHELF_ROTATIONS,
+    VALID_SHELF_SHAPES,
 )
 from app.exceptions import DuplicateBarcodeError, ItemNotFoundError, ValidationError
 from app.models import FloorRect, Shelf, ShelfSpec
@@ -95,6 +99,38 @@ class TestShelf(unittest.TestCase):
             shelf.overlaps_with(missing)
         with self.assertRaises(ValidationError):
             shelf.fits_within(missing)
-        for field, value in [("label", "   "), ("rect", missing)]:
+        for field, value in [
+            ("label", "   "),
+            ("rect", missing),
+            ("shape", "hexagon"),
+            ("rotation", 45),
+            ("rotation", True),
+        ]:
             with self.subTest(field=field, value=value), self.assertRaises(ValidationError):
                 setattr(shelf, field, value)
+
+    def test_shelf_shape_and_rotation_validation(self) -> None:
+        default_shelf = make_shelf(1)
+        self.assertEqual(default_shelf.shape, DEFAULT_SHELF_SHAPE)
+        self.assertEqual(default_shelf.rotation, DEFAULT_SHELF_ROTATION)
+
+        for shape in VALID_SHELF_SHAPES:
+            for rotation in VALID_SHELF_ROTATIONS:
+                with self.subTest(shape=shape, rotation=rotation):
+                    shelf = make_shelf(1, shape=shape, rotation=rotation)
+                    self.assertEqual(shelf.shape, shape)
+                    self.assertEqual(shelf.rotation, rotation)
+
+        default_shelf.shape = "capsule"
+        default_shelf.rotation = 180
+        self.assertEqual(default_shelf.shape, "capsule")
+        self.assertEqual(default_shelf.rotation, 180)
+
+        missing: Any = None
+        for bad_shape in ("", "diamond", missing, 123):
+            with self.subTest(bad_shape=bad_shape), self.assertRaises(ValidationError):
+                make_shelf(1, shape=bad_shape)
+
+        for bad_rot in (-90, 45, 360, True, False, missing, "90"):
+            with self.subTest(bad_rot=bad_rot), self.assertRaises(ValidationError):
+                make_shelf(1, rotation=bad_rot)

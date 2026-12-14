@@ -7,7 +7,14 @@ from datetime import date, timedelta
 from typing import Any
 from unittest.mock import patch
 
-from app.constants import EXPIRY_WARNING_DAYS, MAX_ID_LENGTH, MAX_NAME_LENGTH, MAX_SHELF_NUMBER
+from app.constants import (
+    DEFAULT_PRODUCT_POS_X,
+    DEFAULT_PRODUCT_POS_Y,
+    EXPIRY_WARNING_DAYS,
+    MAX_ID_LENGTH,
+    MAX_NAME_LENGTH,
+    MAX_SHELF_NUMBER,
+)
 from app.exceptions import ValidationError
 from app.models import Product, ProductSpec
 from tests.helpers import make_product
@@ -81,6 +88,31 @@ class TestProduct(unittest.TestCase):
             with self.subTest(spec=spec), self.assertRaises(ValidationError):
                 Product(spec)
 
+    def test_product_relative_positions_and_front_row_check(self) -> None:
+        default_product = make_product()
+        self.assertEqual(default_product.pos_x, DEFAULT_PRODUCT_POS_X)
+        self.assertEqual(default_product.pos_y, DEFAULT_PRODUCT_POS_Y)
+        self.assertTrue(default_product.is_front_row())
+
+        for pos_y, expected_front in [(0.0, False), (0.49, False), (0.5, True), (1.0, True)]:
+            with self.subTest(pos_y=pos_y):
+                item = make_product(pos_x=0.25, pos_y=pos_y)
+                self.assertEqual(item.is_front_row(), expected_front)
+
+        default_product.pos_x = 0.0
+        default_product.pos_y = 0.2
+        self.assertEqual(default_product.pos_x, 0.0)
+        self.assertFalse(default_product.is_front_row())
+
+        bad_num: Any = True
+        missing: Any = None
+        for bad_pos in (-0.01, 1.01, bad_num, float("nan"), float("inf"), missing, "0.5"):
+            with self.subTest(bad_pos=bad_pos):
+                with self.assertRaises(ValidationError):
+                    Product(ProductSpec("p1", "Milk", "12345678", "2027-01-01", 1, pos_x=bad_pos))
+                with self.assertRaises(ValidationError):
+                    Product(ProductSpec("p1", "Milk", "12345678", "2027-01-01", 1, pos_y=bad_pos))
+
     def test_invalid_product_setters_raise_validation_error(self) -> None:
         product = make_product()
         missing: Any = None
@@ -91,6 +123,9 @@ class TestProduct(unittest.TestCase):
             ("expiration_date", missing),
             ("shelf_number", 0),
             ("shelf_number", missing),
+            ("pos_x", -0.1),
+            ("pos_y", 1.1),
+            ("pos_x", True),
         ]:
             with self.subTest(field=field, value=value), self.assertRaises(ValidationError):
                 setattr(product, field, value)

@@ -8,11 +8,19 @@ from typing import Annotated
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from app.constants import (
+    DEFAULT_PRODUCT_POS_X,
+    DEFAULT_PRODUCT_POS_Y,
+    DEFAULT_SHELF_ROTATION,
+    DEFAULT_SHELF_SHAPE,
+    ERR_INVALID_SHELF_ROTATION,
+    ERR_INVALID_SHELF_SHAPE,
+    ERR_INVALID_TYPE,
     MAX_ID_LENGTH,
     MAX_LABEL_LENGTH,
     MAX_LOCATION_LENGTH,
     MAX_NAME_LENGTH,
     MAX_PASSWORD_BYTES,
+    MAX_PRODUCT_POS,
     MAX_SHELF_HEIGHT_M,
     MAX_SHELF_NUMBER,
     MAX_SHELF_WIDTH_M,
@@ -21,6 +29,7 @@ from app.constants import (
     MAX_USERNAME_LENGTH,
     MIN_COORDINATE_M,
     MIN_PASSWORD_LENGTH,
+    MIN_PRODUCT_POS,
     MIN_SHELF_HEIGHT_M,
     MIN_SHELF_NUMBER,
     MIN_SHELF_WIDTH_M,
@@ -29,11 +38,48 @@ from app.constants import (
     MIN_TEXT_LENGTH,
     MIN_USERNAME_LENGTH,
     TOKEN_TYPE_BEARER,
+    VALID_SHELF_ROTATIONS,
+    VALID_SHELF_SHAPES,
 )
-from app.utils import normalize_barcode, parse_iso_date
+from app.exceptions import ValidationError
+from app.utils import (
+    NumericBounds,
+    normalize_barcode,
+    parse_iso_date,
+    validate_number_in_range,
+)
+
+
+def _validate_shelf_shape(raw_shape: object) -> str:
+    if not isinstance(raw_shape, str):
+        raise ValidationError(ERR_INVALID_TYPE.format(field="shape", expected="string"))
+    cleaned = raw_shape.strip()
+    if cleaned not in VALID_SHELF_SHAPES:
+        raise ValidationError(ERR_INVALID_SHELF_SHAPE.format(value=cleaned))
+    return cleaned
+
+
+def _validate_shelf_rotation(raw_rotation: object) -> int:
+    if isinstance(raw_rotation, bool) or not isinstance(raw_rotation, int):
+        raise ValidationError(ERR_INVALID_TYPE.format(field="rotation", expected="integer"))
+    if raw_rotation not in VALID_SHELF_ROTATIONS:
+        raise ValidationError(ERR_INVALID_SHELF_ROTATION.format(value=raw_rotation))
+    return raw_rotation
+
+
+def _validate_unit_coord(raw_value: object) -> float:
+    return validate_number_in_range(
+        raw_value,
+        "position",
+        NumericBounds(MIN_PRODUCT_POS, MAX_PRODUCT_POS),
+    )
+
 
 StrictIsoDate = Annotated[date, BeforeValidator(parse_iso_date)]
 NormalizedBarcode = Annotated[str, BeforeValidator(normalize_barcode)]
+ShelfShape = Annotated[str, BeforeValidator(_validate_shelf_shape)]
+ShelfRotation = Annotated[int, BeforeValidator(_validate_shelf_rotation)]
+UnitCoordinate = Annotated[float, BeforeValidator(_validate_unit_coord)]
 
 
 class ErrorDetail(BaseModel):
@@ -85,6 +131,8 @@ class ShelfLimitsSchema(BaseModel):
     max_height_m: float
     min_number: int
     max_number: int
+    shapes: list[str]
+    rotations: list[int]
 
 
 class BarcodeLimitsSchema(BaseModel):
@@ -170,6 +218,8 @@ class ProductCreate(BaseModel):
     barcode: NormalizedBarcode
     expiration_date: StrictIsoDate
     shelf_number: int = Field(ge=MIN_SHELF_NUMBER, le=MAX_SHELF_NUMBER)
+    pos_x: UnitCoordinate = DEFAULT_PRODUCT_POS_X
+    pos_y: UnitCoordinate = DEFAULT_PRODUCT_POS_Y
 
 
 class ProductUpdate(BaseModel):
@@ -179,6 +229,8 @@ class ProductUpdate(BaseModel):
     barcode: NormalizedBarcode | None = None
     expiration_date: StrictIsoDate | None = None
     shelf_number: int | None = Field(default=None, ge=MIN_SHELF_NUMBER, le=MAX_SHELF_NUMBER)
+    pos_x: UnitCoordinate | None = None
+    pos_y: UnitCoordinate | None = None
 
 
 class ProductResponse(BaseModel):
@@ -191,6 +243,8 @@ class ProductResponse(BaseModel):
     barcode: str
     expiration_date: date
     shelf_number: int
+    pos_x: float = DEFAULT_PRODUCT_POS_X
+    pos_y: float = DEFAULT_PRODUCT_POS_Y
     demo_status: DemoStatusResponse | None = None
 
 
@@ -207,6 +261,8 @@ class ShelfCreate(BaseModel):
     shelf_number: int = Field(ge=MIN_SHELF_NUMBER, le=MAX_SHELF_NUMBER)
     label: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_LABEL_LENGTH)
     rect: FloorRectSchema
+    shape: ShelfShape = DEFAULT_SHELF_SHAPE
+    rotation: ShelfRotation = DEFAULT_SHELF_ROTATION
 
 
 class ShelfUpdate(BaseModel):
@@ -214,6 +270,8 @@ class ShelfUpdate(BaseModel):
 
     label: str | None = Field(default=None, min_length=MIN_TEXT_LENGTH, max_length=MAX_LABEL_LENGTH)
     rect: FloorRectSchema | None = None
+    shape: ShelfShape | None = None
+    rotation: ShelfRotation | None = None
 
 
 class ShelfResponse(BaseModel):
@@ -227,6 +285,8 @@ class ShelfResponse(BaseModel):
     y: float
     width: float
     height: float
+    shape: str = DEFAULT_SHELF_SHAPE
+    rotation: int = DEFAULT_SHELF_ROTATION
     products: list[ProductResponse] = Field(default_factory=list)
     demo_status: DemoStatusResponse | None = None
 

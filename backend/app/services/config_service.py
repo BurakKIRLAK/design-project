@@ -22,6 +22,8 @@ from app.constants import (
     MIN_SHELF_WIDTH_M,
     MIN_STORE_HEIGHT_M,
     MIN_STORE_WIDTH_M,
+    VALID_SHELF_ROTATIONS,
+    VALID_SHELF_SHAPES,
 )
 from app.schemas import (
     BarcodeLimitsSchema,
@@ -53,6 +55,8 @@ def get_public_config() -> ConfigResponse:
             max_height_m=MAX_SHELF_HEIGHT_M,
             min_number=MIN_SHELF_NUMBER,
             max_number=MAX_SHELF_NUMBER,
+            shapes=list(VALID_SHELF_SHAPES),
+            rotations=list(VALID_SHELF_ROTATIONS),
         ),
         barcode_limits=BarcodeLimitsSchema(
             min_length=MIN_BARCODE_LENGTH,

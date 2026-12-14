@@ -18,6 +18,10 @@ from app.constants import (
     ERR_DEMO_CAPACITY_REACHED,
     ERR_DEMO_EXPIRED,
     ERR_DEMO_LIMIT_REACHED,
+    SHELF_SHAPE_CAPSULE,
+    SHELF_SHAPE_CIRCLE,
+    SHELF_SHAPE_RECTANGLE,
+    SHELF_SHAPE_TRIANGLE,
 )
 from app.exceptions import (
     DemoCapacityError,
@@ -62,21 +66,45 @@ def _build_sample_stores(reference_date: date | None = None) -> dict[str, Superm
             size=Dimensions(width=20.0, height=14.0),
         )
     )
-    dairy = Shelf(ShelfSpec(1, "Dairy & Eggs", FloorRect(1.0, 1.0, 4.0, 1.5)))
-    bakery = Shelf(ShelfSpec(2, "Bakery", FloorRect(1.0, 4.0, 4.0, 1.5)))
-    beverages = Shelf(ShelfSpec(3, "Beverages", FloorRect(7.0, 1.0, 5.0, 2.0)))
-    pantry = Shelf(ShelfSpec(4, "Pantry", FloorRect(7.0, 5.0, 5.0, 2.0)))
+    dairy = Shelf(
+        ShelfSpec(1, "Dairy & Eggs", FloorRect(1.0, 1.0, 4.0, 1.5), SHELF_SHAPE_RECTANGLE, 0)
+    )
+    bakery = Shelf(
+        ShelfSpec(2, "Bakery", FloorRect(1.0, 4.0, 4.0, 1.5), SHELF_SHAPE_CAPSULE, 0)
+    )
+    beverages = Shelf(
+        ShelfSpec(3, "Beverages", FloorRect(7.0, 1.0, 5.0, 2.0), SHELF_SHAPE_RECTANGLE, 90)
+    )
+    pantry = Shelf(
+        ShelfSpec(4, "Pantry", FloorRect(7.0, 5.0, 5.0, 2.0), SHELF_SHAPE_CIRCLE, 0)
+    )
     for shelf in (dairy, bakery, beverages, pantry):
         central.add_shelf(shelf)
 
     central_products = [
-        ProductSpec("demo-p1", "Whole Milk 1L", "8690001000011", today + timedelta(days=3), 1),
-        ProductSpec("demo-p2", "Greek Yogurt", "8690001000028", today - timedelta(days=2), 1),
-        ProductSpec("demo-p3", "Free-Range Eggs", "8690001000035", today + timedelta(days=18), 1),
-        ProductSpec("demo-p4", "Sourdough Bread", "8690001000042", today + timedelta(days=2), 2),
-        ProductSpec("demo-p5", "Orange Juice 1L", "8690001000059", today + timedelta(days=45), 3),
         ProductSpec(
-            "demo-p6", "Extra Virgin Olive Oil", "8690001000066", today + timedelta(days=180), 4
+            "demo-p1", "Whole Milk 1L", "8690001000011", today + timedelta(days=3), 1, 0.25, 0.75
+        ),
+        ProductSpec(
+            "demo-p2", "Greek Yogurt", "8690001000028", today - timedelta(days=2), 1, 0.5, 0.25
+        ),
+        ProductSpec(
+            "demo-p3", "Free-Range Eggs", "8690001000035", today + timedelta(days=18), 1, 0.8, 0.7
+        ),
+        ProductSpec(
+            "demo-p4", "Sourdough Bread", "8690001000042", today + timedelta(days=2), 2, 0.5, 0.65
+        ),
+        ProductSpec(
+            "demo-p5", "Orange Juice 1L", "8690001000059", today + timedelta(days=45), 3, 0.35, 0.75
+        ),
+        ProductSpec(
+            "demo-p6",
+            "Extra Virgin Olive Oil",
+            "8690001000066",
+            today + timedelta(days=180),
+            4,
+            0.5,
+            0.3,
         ),
     ]
     for spec in central_products:
@@ -90,21 +118,37 @@ def _build_sample_stores(reference_date: date | None = None) -> dict[str, Superm
             size=Dimensions(width=12.0, height=10.0),
         )
     )
-    express_snacks = Shelf(ShelfSpec(1, "Snacks", FloorRect(1.0, 1.0, 3.5, 1.5)))
-    express_cold = Shelf(ShelfSpec(2, "Cold Drinks", FloorRect(6.0, 1.0, 3.5, 1.5)))
+    express_snacks = Shelf(
+        ShelfSpec(1, "Snacks", FloorRect(1.0, 1.0, 3.5, 1.5), SHELF_SHAPE_TRIANGLE, 180)
+    )
+    express_cold = Shelf(
+        ShelfSpec(2, "Cold Drinks", FloorRect(6.0, 1.0, 3.5, 1.5), SHELF_SHAPE_CAPSULE, 0)
+    )
     express.add_shelf(express_snacks)
     express.add_shelf(express_cold)
     express.add_product(
         Product(
             ProductSpec(
-                "demo-p7", "Roasted Almonds", "8690002000018", today + timedelta(days=90), 1
+                "demo-p7",
+                "Roasted Almonds",
+                "8690002000018",
+                today + timedelta(days=90),
+                1,
+                0.5,
+                0.7,
             )
         )
     )
     express.add_product(
         Product(
             ProductSpec(
-                "demo-p8", "Sparkling Water 6x", "8690002000025", today + timedelta(days=5), 2
+                "demo-p8",
+                "Sparkling Water 6x",
+                "8690002000025",
+                today + timedelta(days=5),
+                2,
+                0.3,
+                0.25,
             )
         )
     )

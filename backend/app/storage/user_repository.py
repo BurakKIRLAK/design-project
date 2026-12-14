@@ -11,6 +11,7 @@ from app.constants import ERR_DUPLICATE_USERNAME
 from app.exceptions import DuplicateUsernameError
 from app.models.user import User, UserSpec
 from app.storage.database import DatabaseManager
+from app.storage.sql_loader import get_query
 
 
 def _row_to_user_spec(row: aiosqlite.Row) -> UserSpec:
@@ -35,7 +36,7 @@ class UserRepository:
 
     async def get_by_username(self, username: str) -> User | None:
         """Find user by exact username."""
-        query = "SELECT user_id, username, hashed_password, role FROM users WHERE username = ?"
+        query = get_query("users/get_by_username.sql")
         async with (
             self._db.connection() as conn,
             conn.execute(query, (username,)) as cursor,
@@ -45,7 +46,7 @@ class UserRepository:
 
     async def get_spec_by_id(self, user_id: str) -> UserSpec | None:
         """Fetch raw user record by ID."""
-        query = "SELECT user_id, username, hashed_password, role FROM users WHERE user_id = ?"
+        query = get_query("users/get_by_id.sql")
         async with self._db.connection() as conn, conn.execute(query, (user_id,)) as cursor:
             row = await cursor.fetchone()
         return None if row is None else _row_to_user_spec(row)
@@ -58,10 +59,7 @@ class UserRepository:
     async def create_user(self, user: User) -> User:
         """Insert validated user account."""
         now_iso = datetime.now(UTC).isoformat()
-        query = (
-            "INSERT INTO users (user_id, username, hashed_password, role, created_at) "
-            "VALUES (?, ?, ?, ?, ?)"
-        )
+        query = get_query("users/insert.sql")
         try:
             async with self._db.transaction() as conn:
                 await conn.execute(
@@ -81,13 +79,12 @@ class UserRepository:
         async with self._db.transaction() as conn:
             if existing is None:
                 await conn.execute(
-                    "INSERT INTO users (user_id, username, hashed_password, role, created_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    get_query("users/insert.sql"),
                     (user.user_id, user.username, user.hashed_password, user.role, now_iso),
                 )
                 return user
             await conn.execute(
-                "UPDATE users SET hashed_password = ?, role = ? WHERE user_id = ?",
+                get_query("users/update_seed.sql"),
                 (user.hashed_password, user.role, existing.user_id),
             )
             return User(
