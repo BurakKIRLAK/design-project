@@ -4,20 +4,55 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.constants import ERR_UNAUTHORIZED
-from app.exceptions import AuthenticationError
+from app.constants import (
+    ERR_FORBIDDEN,
+    ERR_INVALID_TOKEN,
+    ERR_UNAUTHORIZED,
+    HEADER_AUTHORIZATION,
+    HEADER_DEMO_SESSION,
+    RATE_LIMIT_AUTH_LOGIN_MAX,
+    RATE_LIMIT_AUTH_LOGIN_WINDOW_S,
+    RATE_LIMIT_BUCKET_AUTH_LOGIN,
+    RATE_LIMIT_BUCKET_DEMO_CREATE,
+    RATE_LIMIT_BUCKET_GENERAL,
+    RATE_LIMIT_DEMO_CREATE_MAX,
+    RATE_LIMIT_DEMO_CREATE_WINDOW_S,
+    RATE_LIMIT_GENERAL_MAX,
+    RATE_LIMIT_GENERAL_WINDOW_S,
+    VALID_USER_ROLES,
+)
+from app.exceptions import AuthenticationError, AuthorizationError
 from app.models.user import User
+from app.rate_limiter import InMemoryRateLimiter, RateLimitRule
 from app.security import decode_access_token
 from app.services.auth_service import AuthService
+from app.services.store_service import ActorContext, StoreLockRegistry, StoreService
 from app.settings import Settings
 from app.storage.database import DatabaseManager
+from app.storage.demo_store import DemoSessionManager
 from app.storage.store_repository import StoreRepository
 from app.storage.user_repository import UserRepository
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+
+_GENERAL_LIMIT_RULE = RateLimitRule(
+    bucket=RATE_LIMIT_BUCKET_GENERAL,
+    max_requests=RATE_LIMIT_GENERAL_MAX,
+    window_seconds=RATE_LIMIT_GENERAL_WINDOW_S,
+)
+_DEMO_CREATE_LIMIT_RULE = RateLimitRule(
+    bucket=RATE_LIMIT_BUCKET_DEMO_CREATE,
+    max_requests=RATE_LIMIT_DEMO_CREATE_MAX,
+    window_seconds=RATE_LIMIT_DEMO_CREATE_WINDOW_S,
+)
+_AUTH_LOGIN_LIMIT_RULE = RateLimitRule(
+    bucket=RATE_LIMIT_BUCKET_AUTH_LOGIN,
+    max_requests=RATE_LIMIT_AUTH_LOGIN_MAX,
+    window_seconds=RATE_LIMIT_AUTH_LOGIN_WINDOW_S,
+)
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -44,12 +79,75 @@ def get_store_repository(
     return StoreRepository(db)
 
 
+def get_demo_manager(request: Request) -> DemoSessionManager:
+    """Provide RAM demo session manager."""
+    return request.app.state.demo_manager  # type: ignore[no-any-return]
+
+
+def get_rate_limiter(request: Request) -> InMemoryRateLimiter:
+    """Provide IP rate limiter."""
+    return request.app.state.rate_limiter  # type: ignore[no-any-return]
+
+
+def get_store_locks(request: Request) -> StoreLockRegistry:
+    """Provide per-owner write lock registry."""
+    return request.app.state.store_locks  # type: ignore[no-any-return]
+
+
 def get_auth_service(
     user_repo: Annotated[UserRepository, Depends(get_user_repository)],
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> AuthService:
     """Provide authentication service dependency."""
     return AuthService(user_repo=user_repo, settings=settings)
+
+
+def get_store_service(
+    store_repo: Annotated[StoreRepository, Depends(get_store_repository)],
+    demo_manager: Annotated[DemoSessionManager, Depends(get_demo_manager)],
+    store_locks: Annotated[StoreLockRegistry, Depends(get_store_locks)],
+) -> StoreService:
+    """Provide store service dependency."""
+    return StoreService(
+        store_repo=store_repo,
+        demo_manager=demo_manager,
+        store_locks=store_locks,
+    )
+
+
+def _extract_client_ip(request: Request, settings: Settings) -> str:
+    if settings.trust_proxy_headers:
+        forwarded = request.headers.get("X-Forwarded-For", "").strip()
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    return "unknown" if request.client is None else request.client.host
+
+
+async def check_general_rate_limit(
+    request: Request,
+    limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """Enforce general per-IP rate limit."""
+    await limiter.check(_extract_client_ip(request, settings), _GENERAL_LIMIT_RULE)
+
+
+async def check_demo_create_rate_limit(
+    request: Request,
+    limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """Enforce strict demo creation rate limit."""
+    await limiter.check(_extract_client_ip(request, settings), _DEMO_CREATE_LIMIT_RULE)
+
+
+async def check_login_rate_limit(
+    request: Request,
+    limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """Enforce login brute-force rate limit."""
+    await limiter.check(_extract_client_ip(request, settings), _AUTH_LOGIN_LIMIT_RULE)
 
 
 async def get_current_user(
@@ -65,4 +163,30 @@ async def get_current_user(
     user = await user_repo.get_by_id(claims.user_id)
     if user is None:
         raise AuthenticationError(ERR_UNAUTHORIZED)
+    if user.role not in VALID_USER_ROLES:
+        raise AuthorizationError(ERR_FORBIDDEN)
     return user
+
+
+async def get_current_actor(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
+    demo_manager: Annotated[DemoSessionManager, Depends(get_demo_manager)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    x_demo_session: Annotated[str | None, Header(alias=HEADER_DEMO_SESSION)] = None,
+) -> ActorContext:
+    """Resolve authenticated manager or demo session."""
+    has_auth_header = request.headers.get(HEADER_AUTHORIZATION) is not None
+    if has_auth_header:
+        if credentials is None or not credentials.credentials:
+            raise AuthenticationError(ERR_INVALID_TOKEN)
+        user = await get_current_user(credentials, user_repo, settings)
+        return ActorContext(is_demo=False, user=user)
+
+    if x_demo_session is not None and x_demo_session.strip():
+        token = x_demo_session.strip()
+        await demo_manager.get_session(token)
+        return ActorContext(is_demo=True, demo_session_id=token)
+
+    raise AuthenticationError(ERR_UNAUTHORIZED)

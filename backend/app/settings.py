@@ -43,6 +43,7 @@ class Settings:
     seed_manager_username: str
     seed_manager_password: str
     seed_manager_role: str
+    trust_proxy_headers: bool = False
 
 
 def _parse_bool(raw_value: str | None, default: bool) -> bool:
@@ -106,6 +107,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         seed_manager_username=(os.getenv("SEED_MANAGER_USERNAME") or "").strip(),
         seed_manager_password=os.getenv("SEED_MANAGER_PASSWORD") or "",
         seed_manager_role=(os.getenv("SEED_MANAGER_ROLE") or ROLE_MANAGER).strip(),
+        trust_proxy_headers=_parse_bool(os.getenv("TRUST_PROXY_HEADERS"), default=False),
     )
 
 

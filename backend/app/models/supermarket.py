@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 from app.constants import (
     ALLOW_SHELF_OVERLAP,
@@ -33,7 +34,7 @@ from app.exceptions import (
     ValidationError,
 )
 from app.models.geometry import Dimensions, FloorRect
-from app.models.product import Product
+from app.models.product import Product, ProductSpec
 from app.models.shelf import Shelf
 from app.utils import NumericBounds, TextLimits, validate_number_in_range, validate_text
 
@@ -46,6 +47,16 @@ class SupermarketSpec:
     name: str
     location: str
     size: Dimensions
+
+
+@dataclass(frozen=True)
+class ProductUpdateSpec:
+    """Parameter object for Product updates."""
+
+    name: str | None = None
+    barcode: str | None = None
+    expiration_date: str | date | None = None
+    shelf_number: int | None = None
 
 
 class Supermarket:
@@ -188,6 +199,61 @@ class Supermarket:
                 if product.barcode == barcode:
                     return product
         return None
+
+    def find_product_by_id(self, product_id: str) -> Product:
+        """Find product by ID across shelves."""
+        _, product = self._locate_product(product_id)
+        return product
+
+    def update_product(self, product_id: str, spec: ProductUpdateSpec) -> Product:
+        """Update product atomically enforcing rules."""
+        if not isinstance(spec, ProductUpdateSpec):
+            raise ValidationError(
+                ERR_INVALID_TYPE.format(field="spec", expected="ProductUpdateSpec")
+            )
+
+        current_shelf, current_product = self._locate_product(product_id)
+        target_shelf_number = (
+            current_product.shelf_number if spec.shelf_number is None else spec.shelf_number
+        )
+        candidate = Product(
+            ProductSpec(
+                product_id=current_product.product_id,
+                name=current_product.name if spec.name is None else spec.name,
+                barcode=current_product.barcode if spec.barcode is None else spec.barcode,
+                expiration_date=(
+                    current_product.expiration_date
+                    if spec.expiration_date is None
+                    else spec.expiration_date
+                ),
+                shelf_number=target_shelf_number,
+            )
+        )
+        target_shelf = self.get_shelf(candidate.shelf_number)
+        if candidate.barcode != current_product.barcode and self.has_barcode(candidate.barcode):
+            raise DuplicateBarcodeError(ERR_DUPLICATE_BARCODE.format(barcode=candidate.barcode))
+
+        if target_shelf.shelf_number != current_shelf.shelf_number:
+            current_shelf.remove_product_by_id(product_id)
+            target_shelf.add_product(candidate)
+            return candidate
+
+        current_product.name = candidate.name
+        current_product.barcode = candidate.barcode
+        current_product.expiration_date = candidate.expiration_date
+        return current_product
+
+    def remove_product(self, product_id: str) -> Product:
+        """Remove product from its shelf."""
+        shelf, _ = self._locate_product(product_id)
+        return shelf.remove_product_by_id(product_id)
+
+    def _locate_product(self, product_id: str) -> tuple[Shelf, Product]:
+        for shelf in self._shelves.values():
+            for product in shelf.products:
+                if product.product_id == product_id:
+                    return shelf, product
+        raise ItemNotFoundError(ERR_ITEM_NOT_FOUND.format(item="Product", identifier=product_id))
 
     def _validate_name(self, value: str) -> str:
         return validate_text(value, "name", TextLimits(MIN_TEXT_LENGTH, MAX_NAME_LENGTH))

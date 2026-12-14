@@ -148,46 +148,18 @@ class SupermarketUpdate(BaseModel):
     size: DimensionsSchema | None = None
 
 
-class SupermarketResponse(BaseModel):
-    """Supermarket API response payload."""
+class DemoSessionResponse(BaseModel):
+    """Created demo session payload."""
 
-    model_config = ConfigDict(from_attributes=True)
-
-    supermarket_id: str
-    name: str
-    location: str
-    width: float
-    height: float
-    shelves: list[ShelfResponse] = Field(default_factory=list)
+    session_id: str
+    demo_status: DemoStatusResponse
 
 
-class ShelfCreate(BaseModel):
-    """Create shelf request payload."""
+class DeleteResponse(BaseModel):
+    """Standard delete operation payload."""
 
-    shelf_number: int = Field(ge=MIN_SHELF_NUMBER, le=MAX_SHELF_NUMBER)
-    label: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_LABEL_LENGTH)
-    rect: FloorRectSchema
-
-
-class ShelfUpdate(BaseModel):
-    """Update shelf request payload."""
-
-    label: str | None = Field(default=None, min_length=MIN_TEXT_LENGTH, max_length=MAX_LABEL_LENGTH)
-    rect: FloorRectSchema | None = None
-
-
-class ShelfResponse(BaseModel):
-    """Shelf API response payload."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    shelf_number: int
-    label: str
-    x: float
-    y: float
-    width: float
-    height: float
-    products: list[ProductResponse] = Field(default_factory=list)
+    deleted: bool = True
+    demo_status: DemoStatusResponse | None = None
 
 
 class ProductCreate(BaseModel):
@@ -218,6 +190,65 @@ class ProductResponse(BaseModel):
     barcode: str
     expiration_date: date
     shelf_number: int
+    demo_status: DemoStatusResponse | None = None
+
+
+class ProductSearchResponse(BaseModel):
+    """Product search result payload."""
+
+    products: list[ProductResponse] = Field(default_factory=list)
+    demo_status: DemoStatusResponse | None = None
+
+
+class ShelfCreate(BaseModel):
+    """Create shelf request payload."""
+
+    shelf_number: int = Field(ge=MIN_SHELF_NUMBER, le=MAX_SHELF_NUMBER)
+    label: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_LABEL_LENGTH)
+    rect: FloorRectSchema
+
+
+class ShelfUpdate(BaseModel):
+    """Update shelf request payload."""
+
+    label: str | None = Field(default=None, min_length=MIN_TEXT_LENGTH, max_length=MAX_LABEL_LENGTH)
+    rect: FloorRectSchema | None = None
+
+
+class ShelfResponse(BaseModel):
+    """Shelf API response payload."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    shelf_number: int
+    label: str
+    x: float
+    y: float
+    width: float
+    height: float
+    products: list[ProductResponse] = Field(default_factory=list)
+    demo_status: DemoStatusResponse | None = None
+
+
+class SupermarketResponse(BaseModel):
+    """Supermarket API response payload."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    supermarket_id: str
+    name: str
+    location: str
+    width: float
+    height: float
+    shelves: list[ShelfResponse] = Field(default_factory=list)
+    demo_status: DemoStatusResponse | None = None
+
+
+class SupermarketListResponse(BaseModel):
+    """Supermarket collection response payload."""
+
+    stores: list[SupermarketResponse] = Field(default_factory=list)
+    demo_status: DemoStatusResponse | None = None
 
 
 class LoginRequest(BaseModel):

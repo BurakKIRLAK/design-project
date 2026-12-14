@@ -31,17 +31,17 @@
 - [x] Add a `/config` (or `/constants`) endpoint to share store limits, grid step, warning days, and demo rules with the frontend from one single source so client and server values always match.
 - [x] Add permanent **SQLite** database storage using **`aiosqlite`** (with `PRAGMA journal_mode=WAL` and `PRAGMA foreign_keys=ON`) so database queries inside `async def` routes never block the single worker's event loop; use safe transactions, parameterized queries, batched queries (avoiding N+1 loops), and a composite unique constraint on `(supermarket_id, barcode)`.
 - [x] Add JWT login security and password hashing using `bcrypt` directly (or `pwdlib`, avoiding unmaintained `passlib` issues on Python 3.12+) for manager accounts, plus a seed script/CLI command to create initial manager accounts safely (no open public registration that could fill up the 1GB server DB).
-- [ ] Check user permissions and ownership on every protected route so demo users cannot access or change permanent manager stores.
-- [ ] Add API protection: validate all incoming data and limit repeated requests from the same IP address (including a strict rate limit on new demo session creation so bots cannot fill the active session cap).
-- [ ] Prevent silent failures: catch errors properly, log them with the central logger, and return clear HTTP error codes instead of ignoring failures.
-- [ ] Build an automatic **Demo Mode in RAM**: issue a server-generated demo session ID/token passed via the `X-Demo-Session` HTTP header (never cross-site cookies, which break on mobile Safari/Vercel) with sample stores and products using lightweight data structures without needing a login.
-- [ ] Return a clear HTTP status (e.g., `410 Gone`) if an expired or unknown `X-Demo-Session` token is sent, so the frontend can offer a clean restart.
-- [ ] Prevent memory leaks in RAM: run a background cleanup task to delete expired demo data (e.g., after 2 hours) and enforce a maximum active session limit to keep the 1GB RAM server safe.
-- [ ] Prevent race conditions: use thread/async locks (`asyncio.Lock`) when updating demo edit counters or editing shelves/products at the same time.
-- [ ] Add a usage limit per demo session (e.g., max 25 edits) and return the remaining edits and time left in a standard format on API responses.
-- [ ] Build endpoints for Supermarkets (create with X-Y size, list, switch, update, delete), Shelves (add, move/resize with boundary checks, delete), and Products (add, edit, delete, search with fast lookups).
-- [ ] Stop users from deleting a shelf if it still has products inside, or show a clear warning first.
-- [ ] Write API and service tests (using FastAPI `TestClient` and mocked/in-memory SQLite storage) covering auth errors, expired tokens, duplicate barcodes within the same store vs. across different stores/sessions, non-empty shelf deletion errors, exact `25/25` demo limits, expired session cleanup (`410`), and simultaneous edit requests.
+- [x] Check user permissions and ownership on every protected route so demo users cannot access or change permanent manager stores.
+- [x] Add API protection: validate all incoming data and limit repeated requests from the same IP address (including a strict rate limit on new demo session creation so bots cannot fill the active session cap).
+- [x] Prevent silent failures: catch errors properly, log them with the central logger, and return clear HTTP error codes instead of ignoring failures.
+- [x] Build an automatic **Demo Mode in RAM**: issue a server-generated demo session ID/token passed via the `X-Demo-Session` HTTP header (never cross-site cookies, which break on mobile Safari/Vercel) with sample stores and products using lightweight data structures without needing a login.
+- [x] Return a clear HTTP status (e.g., `410 Gone`) if an expired or unknown `X-Demo-Session` token is sent, so the frontend can offer a clean restart.
+- [x] Prevent memory leaks in RAM: run a background cleanup task to delete expired demo data (e.g., after 2 hours) and enforce a maximum active session limit to keep the 1GB RAM server safe.
+- [x] Prevent race conditions: use thread/async locks (`asyncio.Lock`) when updating demo edit counters or editing shelves/products at the same time.
+- [x] Add a usage limit per demo session (e.g., max 25 edits) and return the remaining edits and time left in a standard format on API responses.
+- [x] Build endpoints for Supermarkets (create with X-Y size, list, switch, update, delete), Shelves (add, move/resize with boundary checks, delete), and Products (add, edit, delete, search with fast lookups).
+- [x] Stop users from deleting a shelf if it still has products inside, or show a clear warning first.
+- [x] Write API and service tests (using FastAPI `TestClient` and mocked/in-memory SQLite storage) covering auth errors, expired tokens, duplicate barcodes within the same store vs. across different stores/sessions, non-empty shelf deletion errors, exact `25/25` demo limits, expired session cleanup (`410`), and simultaneous edit requests.
 
 ## Phase 3: Mobile-Friendly 2D Store Map (Frontend)
 - [ ] Build a portrait-first responsive layout using CSS Flexbox/Grid, dynamic height (`100dvh`), and phone Safe Area margins (`env(safe-area-inset-*)`) so notches and virtual keyboards never break the screen.

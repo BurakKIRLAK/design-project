@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -10,10 +12,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.constants import (
     ERR_CODE_BOUNDARY,
     ERR_CODE_CONFLICT,
+    ERR_CODE_DEMO_CAPACITY,
+    ERR_CODE_DEMO_EXPIRED,
+    ERR_CODE_DEMO_LIMIT,
     ERR_CODE_FORBIDDEN,
     ERR_CODE_HTTP,
     ERR_CODE_INTERNAL,
     ERR_CODE_NOT_FOUND,
+    ERR_CODE_RATE_LIMIT,
     ERR_CODE_UNAUTHORIZED,
     ERR_CODE_VALIDATION,
     ERR_INTERNAL_SERVER,
@@ -23,11 +29,15 @@ from app.exceptions import (
     AuthenticationError,
     AuthorizationError,
     BoundaryError,
+    DemoCapacityError,
+    DemoLimitReachedError,
+    DemoSessionGoneError,
     DuplicateBarcodeError,
     DuplicateShelfError,
     DuplicateUsernameError,
     ItemNotFoundError,
     OverlapError,
+    RateLimitError,
     ShelfNotEmptyError,
     ValidationError,
 )
@@ -69,8 +79,40 @@ async def _handle_auth_error(_: Request, exc: AuthenticationError) -> JSONRespon
     return response
 
 
-async def _handle_forbidden_error(_: Request, exc: AuthorizationError) -> JSONResponse:
+async def _handle_forbidden_error(request: Request, exc: AuthorizationError) -> JSONResponse:
+    _logger.warning("Forbidden access on %s %s: %s", request.method, request.url.path, exc)
     return _error_response(status.HTTP_403_FORBIDDEN, ERR_CODE_FORBIDDEN, str(exc))
+
+
+async def _handle_demo_gone_error(request: Request, exc: DemoSessionGoneError) -> JSONResponse:
+    _logger.info("Expired demo session on %s %s", request.method, request.url.path)
+    return _error_response(status.HTTP_410_GONE, ERR_CODE_DEMO_EXPIRED, str(exc))
+
+
+async def _handle_demo_limit_error(request: Request, exc: DemoLimitReachedError) -> JSONResponse:
+    _logger.info("Demo edit limit reached on %s %s", request.method, request.url.path)
+    return _error_response(status.HTTP_429_TOO_MANY_REQUESTS, ERR_CODE_DEMO_LIMIT, str(exc))
+
+
+async def _handle_demo_capacity_error(request: Request, exc: DemoCapacityError) -> JSONResponse:
+    _logger.warning("Demo session capacity full on %s %s", request.method, request.url.path)
+    return _error_response(status.HTTP_503_SERVICE_UNAVAILABLE, ERR_CODE_DEMO_CAPACITY, str(exc))
+
+
+async def _handle_rate_limit_error(request: Request, exc: RateLimitError) -> JSONResponse:
+    _logger.warning("Rate limit exceeded on %s %s", request.method, request.url.path)
+    response = _error_response(status.HTTP_429_TOO_MANY_REQUESTS, ERR_CODE_RATE_LIMIT, str(exc))
+    response.headers["Retry-After"] = str(exc.retry_after_seconds)
+    return response
+
+
+async def _handle_sqlite_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
+    _logger.exception("SQLite failure on %s %s: %s", request.method, request.url.path, exc)
+    return _error_response(
+        status.HTTP_500_INTERNAL_SERVER_ERROR,
+        ERR_CODE_INTERNAL,
+        ERR_INTERNAL_SERVER,
+    )
 
 
 async def _handle_request_validation(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -117,6 +159,11 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ItemNotFoundError, _handle_not_found_error)  # type: ignore[arg-type]
     app.add_exception_handler(AuthenticationError, _handle_auth_error)  # type: ignore[arg-type]
     app.add_exception_handler(AuthorizationError, _handle_forbidden_error)  # type: ignore[arg-type]
+    app.add_exception_handler(DemoSessionGoneError, _handle_demo_gone_error)  # type: ignore[arg-type]
+    app.add_exception_handler(DemoLimitReachedError, _handle_demo_limit_error)  # type: ignore[arg-type]
+    app.add_exception_handler(DemoCapacityError, _handle_demo_capacity_error)  # type: ignore[arg-type]
+    app.add_exception_handler(RateLimitError, _handle_rate_limit_error)  # type: ignore[arg-type]
+    app.add_exception_handler(sqlite3.Error, _handle_sqlite_error)  # type: ignore[arg-type]
     app.add_exception_handler(
         RequestValidationError,
         _handle_request_validation,  # type: ignore[arg-type]

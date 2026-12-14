@@ -61,6 +61,9 @@ CREATE TABLE IF NOT EXISTS products (
 
 CREATE INDEX IF NOT EXISTS idx_products_store_shelf
     ON products (supermarket_id, shelf_number);
+
+CREATE INDEX IF NOT EXISTS idx_products_store_name
+    ON products (supermarket_id, name);
 """
 
 

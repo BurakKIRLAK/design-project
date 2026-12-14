@@ -42,6 +42,10 @@ class StoreProductRef:
     product: Product
 
 
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class StoreRepository:
     """Persist and batch-load supermarkets."""
 
@@ -130,6 +134,51 @@ class StoreRepository:
 
         return self._assemble_stores(store_rows, shelf_rows, product_rows)[0]
 
+    async def update_supermarket(self, store: Supermarket, owner_user_id: str) -> Supermarket:
+        """Update owned supermarket metadata and size."""
+        query = (
+            "UPDATE supermarkets SET name = ?, location = ?, width = ?, height = ? "
+            "WHERE supermarket_id = ? AND owner_user_id = ?"
+        )
+        async with self._db.transaction() as conn:
+            cursor = await conn.execute(
+                query,
+                (
+                    store.name,
+                    store.location,
+                    store.width,
+                    store.height,
+                    store.supermarket_id,
+                    owner_user_id,
+                ),
+            )
+        if cursor.rowcount == 0:
+            raise ItemNotFoundError(
+                ERR_ITEM_NOT_FOUND.format(item="Supermarket", identifier=store.supermarket_id)
+            )
+        return store
+
+    async def delete_supermarket(self, supermarket_id: str, owner_user_id: str) -> None:
+        """Delete owned supermarket and children."""
+        async with self._db.transaction() as conn:
+            async with conn.execute(
+                "SELECT 1 FROM supermarkets WHERE supermarket_id = ? AND owner_user_id = ?",
+                (supermarket_id, owner_user_id),
+            ) as cursor:
+                if await cursor.fetchone() is None:
+                    raise ItemNotFoundError(
+                        ERR_ITEM_NOT_FOUND.format(item="Supermarket", identifier=supermarket_id)
+                    )
+            # Clear products first due to ON DELETE RESTRICT from shelves.
+            await conn.execute(
+                "DELETE FROM products WHERE supermarket_id = ?",
+                (supermarket_id,),
+            )
+            await conn.execute(
+                "DELETE FROM supermarkets WHERE supermarket_id = ? AND owner_user_id = ?",
+                (supermarket_id, owner_user_id),
+            )
+
     async def add_shelf(self, supermarket_id: str, shelf: Shelf) -> Shelf:
         """Insert shelf into supermarket."""
         query = (
@@ -155,6 +204,31 @@ class StoreRepository:
             raise DuplicateShelfError(
                 ERR_DUPLICATE_SHELF.format(shelf_number=shelf.shelf_number)
             ) from err
+        return shelf
+
+    async def update_shelf(self, supermarket_id: str, shelf: Shelf) -> Shelf:
+        """Update shelf label and geometry."""
+        query = (
+            "UPDATE shelves SET label = ?, x = ?, y = ?, width = ?, height = ? "
+            "WHERE supermarket_id = ? AND shelf_number = ?"
+        )
+        async with self._db.transaction() as conn:
+            cursor = await conn.execute(
+                query,
+                (
+                    shelf.label,
+                    shelf.x,
+                    shelf.y,
+                    shelf.width,
+                    shelf.height,
+                    supermarket_id,
+                    shelf.shelf_number,
+                ),
+            )
+        if cursor.rowcount == 0:
+            raise ItemNotFoundError(
+                ERR_ITEM_NOT_FOUND.format(item="Shelf", identifier=shelf.shelf_number)
+            )
         return shelf
 
     async def remove_shelf(self, supermarket_id: str, shelf_number: int, force: bool) -> None:
@@ -210,6 +284,87 @@ class StoreRepository:
                 ERR_ITEM_NOT_FOUND.format(item="Shelf", identifier=product.shelf_number)
             ) from err
         return product
+
+    async def update_product(self, ref: StoreProductRef) -> Product:
+        """Update product fields in store."""
+        product = ref.product
+        query = (
+            "UPDATE products SET shelf_number = ?, name = ?, barcode = ?, expiration_date = ? "
+            "WHERE supermarket_id = ? AND product_id = ?"
+        )
+        try:
+            async with self._db.transaction() as conn:
+                cursor = await conn.execute(
+                    query,
+                    (
+                        product.shelf_number,
+                        product.name,
+                        product.barcode,
+                        format_iso_date(product.expiration_date),
+                        ref.supermarket_id,
+                        product.product_id,
+                    ),
+                )
+        except sqlite3.IntegrityError as err:
+            if "barcode" in str(err).lower():
+                raise DuplicateBarcodeError(
+                    ERR_DUPLICATE_BARCODE.format(barcode=product.barcode)
+                ) from err
+            raise ItemNotFoundError(
+                ERR_ITEM_NOT_FOUND.format(item="Shelf", identifier=product.shelf_number)
+            ) from err
+        if cursor.rowcount == 0:
+            raise ItemNotFoundError(
+                ERR_ITEM_NOT_FOUND.format(item="Product", identifier=product.product_id)
+            )
+        return product
+
+    async def delete_product(self, supermarket_id: str, product_id: str) -> None:
+        """Delete product from store."""
+        async with self._db.transaction() as conn:
+            cursor = await conn.execute(
+                "DELETE FROM products WHERE supermarket_id = ? AND product_id = ?",
+                (supermarket_id, product_id),
+            )
+        if cursor.rowcount == 0:
+            raise ItemNotFoundError(
+                ERR_ITEM_NOT_FOUND.format(item="Product", identifier=product_id)
+            )
+
+    async def search_products(self, supermarket_id: str, query_text: str) -> list[Product]:
+        """Search store products by name or barcode."""
+        cleaned = query_text.strip()
+        async with self._db.connection() as conn:
+            if not cleaned:
+                rows = await self._fetch_all(
+                    conn,
+                    "SELECT product_id, shelf_number, name, barcode, expiration_date "
+                    "FROM products WHERE supermarket_id = ? ORDER BY name ASC",
+                    (supermarket_id,),
+                )
+            else:
+                pattern = f"%{_escape_like(cleaned.lower())}%"
+                rows = await self._fetch_all(
+                    conn,
+                    "SELECT product_id, shelf_number, name, barcode, expiration_date "
+                    "FROM products WHERE supermarket_id = ? "
+                    "AND (LOWER(name) LIKE ? ESCAPE '\\' OR barcode LIKE ? ESCAPE '\\') "
+                    "ORDER BY name ASC",
+                    (supermarket_id, pattern, pattern),
+                )
+
+        return [
+            Product(
+                ProductSpec(
+                    product_id=str(row["product_id"]),
+                    name=str(row["name"]),
+                    barcode=str(row["barcode"]),
+                    expiration_date=str(row["expiration_date"]),
+                    shelf_number=int(row["shelf_number"]),
+                )
+            )
+            for row in rows
+        ]
 
     async def _fetch_all(
         self,
