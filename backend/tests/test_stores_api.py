@@ -286,8 +286,28 @@ class TestStoresApiPhase2(unittest.TestCase):
                 self.assertEqual(oob_shelf.status_code, 400)
                 self.assertEqual(oob_shelf.json()["code"], ERR_CODE_BOUNDARY)
 
-                del_prod = client.delete(
+                deleted_with_shelf = client.delete(
                     f"{API_V1_PREFIX}/stores/{store_id}/products/{product_id}",
+                    headers=headers,
+                )
+                self.assertEqual(deleted_with_shelf.status_code, 404)
+                self.assertEqual(deleted_with_shelf.json()["code"], ERR_CODE_NOT_FOUND)
+
+                shelf1_prod = client.post(
+                    f"{API_V1_PREFIX}/stores/{store_id}/products",
+                    headers=headers,
+                    json={
+                        "name": "Fresh Cheese",
+                        "barcode": "8690123456790",
+                        "expiration_date": "2027-04-01",
+                        "shelf_number": 1,
+                    },
+                )
+                self.assertEqual(shelf1_prod.status_code, 201)
+                shelf1_prod_id = shelf1_prod.json()["product_id"]
+
+                del_prod = client.delete(
+                    f"{API_V1_PREFIX}/stores/{store_id}/products/{shelf1_prod_id}",
                     headers=headers,
                 )
                 self.assertEqual(del_prod.status_code, 200)
