@@ -51,6 +51,40 @@
         </div>
       </header>
 
+      <section class="toolbar-strip" aria-label="Store summary and product search">
+        <div id="store-summary" class="store-summary">
+          <span id="summary-shelves" class="summary-pill">Shelves: 0</span>
+          <span id="summary-products" class="summary-pill">Products: 0</span>
+          <span id="summary-expired" class="summary-pill is-expired" hidden>Expired: 0</span>
+          <span id="summary-soon" class="summary-pill is-soon" hidden>Expiring soon: 0</span>
+        </div>
+
+        <div class="search-wrapper">
+          <div class="search-box">
+            <label class="sr-only" for="product-search-input">Search products</label>
+            <input
+              id="product-search-input"
+              class="search-input"
+              type="search"
+              placeholder="Search product by name or barcode..."
+              maxlength="100"
+              autocomplete="off"
+            />
+            <span id="search-loading-pill" class="search-loading-pill" hidden>Searching...</span>
+            <button
+              id="btn-search-clear"
+              type="button"
+              class="btn-close-inline search-clear-btn"
+              aria-label="Clear search"
+              hidden
+            >
+              &times;
+            </button>
+          </div>
+          <div id="search-results-panel" class="search-results-panel" hidden></div>
+        </div>
+      </section>
+
       <div id="alert-banner" class="alert-banner" role="alert" hidden>
         <span id="alert-message" class="alert-message"></span>
         <button
@@ -75,7 +109,7 @@
         <aside
           id="shelf-inspector"
           class="shelf-inspector"
-          aria-label="Selected Shelf Editor"
+          aria-label="Shelf Products and Layout Drawer"
           hidden
         >
           <div class="inspector-header">
@@ -84,50 +118,86 @@
               id="btn-inspector-close"
               type="button"
               class="btn-close-inline"
-              aria-label="Close shelf editor"
+              aria-label="Close shelf drawer"
             >
               &times;
             </button>
           </div>
 
-          <form id="shelf-edit-form" class="inspector-form" novalidate>
-            <div class="field-group">
-              <label for="edit-shelf-label">Label</label>
-              <input id="edit-shelf-label" name="label" type="text" required />
-            </div>
+          <div class="drawer-tabs" role="tablist" aria-label="Shelf sections">
+            <button
+              id="tab-btn-products"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              class="btn drawer-tab-btn is-active"
+            >
+              Products
+            </button>
+            <button
+              id="tab-btn-layout"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              class="btn drawer-tab-btn"
+            >
+              Shelf Layout
+            </button>
+          </div>
 
-            <div class="field-grid">
-              <div class="field-group">
-                <label for="edit-shelf-x">X (m)</label>
-                <input id="edit-shelf-x" name="x" type="number" step="0.5" min="0" required />
-              </div>
-              <div class="field-group">
-                <label for="edit-shelf-y">Y (m)</label>
-                <input id="edit-shelf-y" name="y" type="number" step="0.5" min="0" required />
-              </div>
-              <div class="field-group">
-                <label for="edit-shelf-w">Width (m)</label>
-                <input id="edit-shelf-w" name="width" type="number" step="0.5" min="0.5" required />
-              </div>
-              <div class="field-group">
-                <label for="edit-shelf-h">Height (m)</label>
-                <input id="edit-shelf-h" name="height" type="number" step="0.5" min="0.5" required />
-              </div>
+          <section id="tab-panel-products" class="drawer-tab-panel" role="tabpanel">
+            <div class="products-panel-bar">
+              <span id="shelf-products-summary" class="hint-text">0 products</span>
+              <button id="btn-open-add-product" type="button" class="btn btn-primary">
+                + Add Product
+              </button>
             </div>
-
-            <p id="inspector-readonly-hint" class="hint-text" hidden>
-              Switch to Edit Mode to modify or move this shelf.
+            <ul id="shelf-products-list" class="product-list"></ul>
+            <p id="shelf-products-empty" class="hint-text" hidden>
+              This shelf has no products yet. Tap '+ Add Product' to add one.
             </p>
+          </section>
 
-            <div class="inspector-actions">
-              <button id="btn-save-shelf" type="submit" class="btn btn-primary">
-                Save Shelf
-              </button>
-              <button id="btn-delete-shelf" type="button" class="btn btn-danger">
-                Delete Shelf
-              </button>
-            </div>
-          </form>
+          <section id="tab-panel-layout" class="drawer-tab-panel" role="tabpanel" hidden>
+            <form id="shelf-edit-form" class="inspector-form" novalidate>
+              <div class="field-group">
+                <label for="edit-shelf-label">Label</label>
+                <input id="edit-shelf-label" name="label" type="text" required />
+              </div>
+
+              <div class="field-grid">
+                <div class="field-group">
+                  <label for="edit-shelf-x">X (m)</label>
+                  <input id="edit-shelf-x" name="x" type="number" step="0.5" min="0" required />
+                </div>
+                <div class="field-group">
+                  <label for="edit-shelf-y">Y (m)</label>
+                  <input id="edit-shelf-y" name="y" type="number" step="0.5" min="0" required />
+                </div>
+                <div class="field-group">
+                  <label for="edit-shelf-w">Width (m)</label>
+                  <input id="edit-shelf-w" name="width" type="number" step="0.5" min="0.5" required />
+                </div>
+                <div class="field-group">
+                  <label for="edit-shelf-h">Height (m)</label>
+                  <input id="edit-shelf-h" name="height" type="number" step="0.5" min="0.5" required />
+                </div>
+              </div>
+
+              <p id="inspector-readonly-hint" class="hint-text" hidden>
+                View Mode is active. Switch to Edit Mode to move, resize, or delete shelves.
+              </p>
+
+              <div class="inspector-actions">
+                <button id="btn-save-shelf" type="submit" class="btn btn-primary">
+                  Save Shelf
+                </button>
+                <button id="btn-delete-shelf" type="button" class="btn btn-danger">
+                  Delete Shelf
+                </button>
+              </div>
+            </form>
+          </section>
         </aside>
       </main>
 
@@ -234,6 +304,51 @@
             </button>
             <button id="btn-submit-shelf" type="submit" class="btn btn-primary">
               Add Shelf
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Add / Edit Product Modal -->
+    <div id="modal-product" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="product-modal-title">Add Product</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-product">&times;</button>
+        </div>
+        <form id="form-product" class="modal-form" novalidate>
+          <div class="field-group">
+            <label for="product-name">Product Name</label>
+            <input id="product-name" name="name" type="text" placeholder="Whole Milk 1L" required />
+          </div>
+          <div class="field-group">
+            <label for="product-barcode">Barcode (8-14 digits)</label>
+            <input
+              id="product-barcode"
+              name="barcode"
+              type="text"
+              inputmode="numeric"
+              placeholder="8690001000011"
+              required
+            />
+          </div>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="product-expiry">Expiration Date</label>
+              <input id="product-expiry" name="expiration_date" type="date" required />
+            </div>
+            <div class="field-group">
+              <label for="product-shelf-select">Shelf</label>
+              <select id="product-shelf-select" name="shelf_number" required></select>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-product">
+              Cancel
+            </button>
+            <button id="btn-submit-product" type="submit" class="btn btn-primary">
+              Save Product
             </button>
           </div>
         </form>

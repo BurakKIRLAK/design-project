@@ -60,17 +60,17 @@
 - [x] Let users add, drag, and resize rectangular shelves on the map (with grid snapping and boundary limits, plus number boxes for easy editing on mobile).
 - [x] Keep sync smooth and prevent ghost items: send API updates only when dragging or resizing ends, temporarily lock `draggable` on that shelf while its save request is running, show a saving indicator, and cleanly revert to its stored previous coordinates if the request fails.
 - [x] Prevent spam-click bugs: lock action buttons while an API request is running so fast double-taps do not create duplicate shelves or products.
-- [ ] Add an "Edit Mode / View Mode" switch so mobile users do not drag shelves by mistake.
-- [ ] Put an easy-to-tap button (at least 44x44px on mobile) on each shelf to open its product list without triggering a drag (configure `Konva.dragDistance` around `8–10px` and stop event bubbling with `cancelBubble = true`).
-- [ ] Build a clamped side panel (desktop) and Safe-Area bottom drawer (mobile) with proper focus handling inside open popups to view, add, edit, and remove products on that shelf.
-- [ ] Prevent XSS security bugs: display all user inputs (product, shelf, and store names) as plain text (`textContent`), never raw HTML (`innerHTML`).
+- [x] Add an "Edit Mode / View Mode" switch so mobile users do not drag shelves by mistake.
+- [x] Put an easy-to-tap button (at least 44x44px on mobile) on each shelf to open its product list without triggering a drag (configure `Konva.dragDistance` around `8–10px` and stop event bubbling with `cancelBubble = true`).
+- [x] Build a clamped side panel (desktop) and Safe-Area bottom drawer (mobile) with proper focus handling inside open popups to view, add, edit, and remove products on that shelf.
+- [x] Prevent XSS security bugs: display all user inputs (product, shelf, and store names) as plain text (`textContent`), never raw HTML (`innerHTML`).
 
 ## Phase 4: Smart Store Features & User Experience
-- [ ] Show shelves in yellow or red on the map if they hold soon-to-expire or expired products (using the shared warning days from backend `/config`).
-- [ ] Add a search bar to find any product by name or barcode using **300ms debouncing** plus `AbortController` to cancel outdated requests (preventing rapid typing from triggering IP rate limits), and highlight the matching shelf on the map.
-- [ ] Show a short summary for each store (total shelves, total products, and expired item alerts).
-- [ ] Always explain blocked actions clearly in B2 English (for example: *"Switch to Edit Mode to move shelves"* or *"Remove products before deleting this shelf"*).
-- [ ] Add loading badges, delete confirmation popups, clear success/error alerts, and optional light mobile vibration on key touch actions.
+- [x] Show shelves in yellow or red on the map if they hold soon-to-expire or expired products (using the shared warning days from backend `/config`).
+- [x] Add a search bar to find any product by name or barcode using **300ms debouncing** plus `AbortController` to cancel outdated requests (preventing rapid typing from triggering IP rate limits), and highlight the matching shelf on the map.
+- [x] Show a short summary for each store (total shelves, total products, and expired item alerts).
+- [x] Always explain blocked actions clearly in B2 English (for example: *"Switch to Edit Mode to move shelves"* or *"Remove products before deleting this shelf"*).
+- [x] Add loading badges, delete confirmation popups, clear success/error alerts, and optional light mobile vibration on key touch actions.
 
 ## Phase 5: Code Audits, Testing, Docker, Hosting & Final Docs
 - [ ] Run a **Constants & Magic Literal Audit** across Python and JS files to move hidden hardcoded values into `constants.py` or `constants.js` and verify client-server sync.

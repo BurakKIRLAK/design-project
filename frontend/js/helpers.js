@@ -1,8 +1,17 @@
 /** Shared frontend formatting, DOM, and validation helpers. */
 
-import { ALERT_TYPES, RUNTIME_CONFIG, TEXT_LIMITS, UI_TIMERS } from "./constants.js";
+import {
+  ALERT_TYPES,
+  EXPIRY_STATUS,
+  RUNTIME_CONFIG,
+  TEXT_LIMITS,
+  UI_TIMERS,
+} from "./constants.js";
 
 const FLOAT_TOLERANCE = 1e-9;
+const MS_PER_DAY = 86_400_000;
+const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+const BARCODE_REGEX = /^\d+$/;
 let alertHideTimer = null;
 
 /** Format date input as strict YYYY-MM-DD. */
@@ -43,6 +52,92 @@ export function snapToGrid(value, step = RUNTIME_CONFIG.grid_snap_step_m) {
     return value;
   }
   return Math.round(Math.round(value / step) * step * 1e6) / 1e6;
+}
+
+/** Trigger optional light vibration on supported devices. */
+export function triggerHaptic(durationMs = UI_TIMERS.HAPTIC_TAP_MS) {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+    navigator.vibrate(durationMs);
+  }
+}
+
+function parseStrictIsoUtcMs(rawDate) {
+  if (typeof rawDate !== "string") {
+    return null;
+  }
+  const match = ISO_DATE_REGEX.exec(rawDate.trim());
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const utcDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utcDate.getUTCFullYear() !== year ||
+    utcDate.getUTCMonth() !== month - 1 ||
+    utcDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return utcDate.getTime();
+}
+
+/** Calculate product expiry status using shared config days. */
+export function getProductExpiryInfo(
+  expirationDateStr,
+  warningDays = RUNTIME_CONFIG.expiry_warning_days,
+  referenceDate = new Date()
+) {
+  const expUtcMs = parseStrictIsoUtcMs(expirationDateStr);
+  if (expUtcMs === null) {
+    return { status: EXPIRY_STATUS.OK, daysRemaining: null, label: "Unknown date" };
+  }
+  const refUtcMs = Date.UTC(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  const daysRemaining = Math.round((expUtcMs - refUtcMs) / MS_PER_DAY);
+
+  if (daysRemaining < 0) {
+    const overdue = Math.abs(daysRemaining);
+    return {
+      status: EXPIRY_STATUS.EXPIRED,
+      daysRemaining,
+      label: `Expired ${overdue}d ago`,
+    };
+  }
+  if (daysRemaining === 0) {
+    return { status: EXPIRY_STATUS.SOON, daysRemaining, label: "Expires today" };
+  }
+  if (daysRemaining <= warningDays) {
+    return {
+      status: EXPIRY_STATUS.SOON,
+      daysRemaining,
+      label: `Expires in ${daysRemaining}d`,
+    };
+  }
+  return { status: EXPIRY_STATUS.OK, daysRemaining, label: `${daysRemaining}d left` };
+}
+
+/** Determine worst expiry state across shelf products. */
+export function getShelfExpiryStatus(
+  shelf,
+  warningDays = RUNTIME_CONFIG.expiry_warning_days,
+  referenceDate = new Date()
+) {
+  let hasWarning = false;
+  for (const product of shelf?.products || []) {
+    const info = getProductExpiryInfo(product.expiration_date, warningDays, referenceDate);
+    if (info.status === EXPIRY_STATUS.EXPIRED) {
+      return EXPIRY_STATUS.EXPIRED;
+    }
+    if (info.status === EXPIRY_STATUS.SOON) {
+      hasWarning = true;
+    }
+  }
+  return hasWarning ? EXPIRY_STATUS.SOON : EXPIRY_STATUS.OK;
 }
 
 /** Display global status alert safely. */
@@ -194,6 +289,35 @@ export function validateLoginForm({ username, password }) {
   const byteLength = new TextEncoder().encode(password).length;
   if (byteLength > TEXT_LIMITS.MAX_PASSWORD_BYTES) {
     return `Password must not exceed ${TEXT_LIMITS.MAX_PASSWORD_BYTES} UTF-8 bytes.`;
+  }
+  return null;
+}
+
+/** Validate product payload against backend schema limits. */
+export function validateProductForm({ name, barcode, expirationDate, shelfNumber }) {
+  const nameErr = validateTextField(name, "Product name", TEXT_LIMITS.MIN_TEXT, TEXT_LIMITS.MAX_NAME);
+  if (nameErr) {
+    return nameErr;
+  }
+
+  const cleanedBarcode = typeof barcode === "string" ? barcode.trim() : "";
+  const { min_length: minBarcode, max_length: maxBarcode } = RUNTIME_CONFIG.barcode_limits;
+  if (
+    !BARCODE_REGEX.test(cleanedBarcode) ||
+    cleanedBarcode.length < minBarcode ||
+    cleanedBarcode.length > maxBarcode
+  ) {
+    return `Barcode must contain ${minBarcode} to ${maxBarcode} digits.`;
+  }
+
+  if (parseStrictIsoUtcMs(expirationDate) === null) {
+    return "Expiration date must be a valid YYYY-MM-DD date.";
+  }
+
+  const parsedShelf = Number(shelfNumber);
+  const { min_number: minShelf, max_number: maxShelf } = RUNTIME_CONFIG.shelf_limits;
+  if (!Number.isInteger(parsedShelf) || parsedShelf < minShelf || parsedShelf > maxShelf) {
+    return `Shelf number must be between ${minShelf} and ${maxShelf}.`;
   }
   return null;
 }

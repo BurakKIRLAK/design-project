@@ -1,7 +1,7 @@
 /** Konva.js 2D store floor renderer and touch/mouse controller. */
 
-import { CANVAS_CONFIG, RUNTIME_CONFIG } from "./constants.js";
-import { snapToGrid } from "./helpers.js";
+import { CANVAS_CONFIG, EXPIRY_STATUS, RUNTIME_CONFIG } from "./constants.js";
+import { getShelfExpiryStatus, snapToGrid } from "./helpers.js";
 
 function clamp(value, minVal, maxVal) {
   return Math.min(maxVal, Math.max(minVal, value));
@@ -26,6 +26,7 @@ export class StoreMapCanvas {
     }
     this._container = container;
     this._onSelectShelf = callbacks.onSelectShelf || (() => {});
+    this._onOpenShelfProducts = callbacks.onOpenShelfProducts || (() => {});
     this._onCommitShelfRect = callbacks.onCommitShelfRect || (() => {});
 
     window.Konva.pixelRatio = Math.min(
@@ -38,6 +39,7 @@ export class StoreMapCanvas {
     this._isEditMode = false;
     this._selectedShelfNumber = null;
     this._savingShelves = new Set();
+    this._highlightedShelves = new Set();
     this._shelfGroups = new Map();
     this._pixelsPerMeter = 20;
     this._layerOffset = { x: 0, y: 0 };
@@ -77,15 +79,24 @@ export class StoreMapCanvas {
     this._bindResizeObserver();
   }
 
-  /** Render supermarket floor and shelves. */
+  /** Render supermarket floor and reset zoom. */
   setStore(store) {
     this._store = store;
     this._selectedShelfNumber = null;
     this._savingShelves.clear();
+    this._highlightedShelves.clear();
     this._recomputeLayout();
     this._drawGrid();
     this._drawShelves();
     this.resetZoom();
+  }
+
+  /** Redraw store shelves without resetting zoom. */
+  refreshStore(store) {
+    this._store = store;
+    this._recomputeLayout();
+    this._drawGrid();
+    this._drawShelves();
   }
 
   /** Toggle Edit Mode vs View Mode. */
@@ -98,6 +109,13 @@ export class StoreMapCanvas {
   selectShelf(shelfNumber) {
     this._selectedShelfNumber = shelfNumber;
     this._syncEditCapabilities();
+    this._syncShelfStyles();
+    this._shelvesLayer.batchDraw();
+  }
+
+  /** Highlight shelves matching search results. */
+  setHighlightedShelves(shelfNumbers) {
+    this._highlightedShelves = new Set(shelfNumbers || []);
     this._syncShelfStyles();
     this._shelvesLayer.batchDraw();
   }
@@ -288,14 +306,13 @@ export class StoreMapCanvas {
       cornerRadius: 4,
     });
 
-    const itemCount = (shelf.products || []).length;
     const labelText = new window.Konva.Text({
       name: "shelf-label",
       x: 6,
       y: 6,
       width: Math.max(12, widthPx - 12),
-      height: Math.max(12, heightPx - 12),
-      text: `#${shelf.shelf_number} ${shelf.label}\n${itemCount} item${itemCount === 1 ? "" : "s"}`,
+      height: Math.max(12, heightPx - 28),
+      text: `#${shelf.shelf_number} ${shelf.label}`,
       fontSize: 12,
       fontStyle: "600",
       fill: CANVAS_CONFIG.SHELF_TEXT_COLOR,
@@ -304,10 +321,14 @@ export class StoreMapCanvas {
       listening: false,
     });
 
+    const productsBtn = this._createShelfProductsButton(shelf, widthPx, heightPx);
+
     group.add(rect);
     group.add(labelText);
+    group.add(productsBtn);
 
     group.setAttr("shelfNumber", shelf.shelf_number);
+    group.setAttr("expiryStatus", getShelfExpiryStatus(shelf));
     group.setAttr("shelfRect", {
       x: shelf.x,
       y: shelf.y,
@@ -338,6 +359,94 @@ export class StoreMapCanvas {
     });
 
     return group;
+  }
+
+  _createShelfProductsButton(shelf, widthPx, heightPx) {
+    const itemCount = (shelf.products || []).length;
+    const btnW = Math.min(Math.max(CANVAS_CONFIG.BUTTON_MIN_W_PX, widthPx - 8), 76);
+    const btnH = CANVAS_CONFIG.BUTTON_H_PX;
+    const btnX = Math.max(2, widthPx - btnW - 4);
+    const btnY = Math.max(2, heightPx - btnH - 4);
+
+    const btnGroup = new window.Konva.Group({
+      name: "shelf-products-btn",
+      x: btnX,
+      y: btnY,
+    });
+
+    const btnBg = new window.Konva.Rect({
+      name: "shelf-products-btn-bg",
+      x: 0,
+      y: 0,
+      width: btnW,
+      height: btnH,
+      fill: CANVAS_CONFIG.SHELF_BTN_FILL,
+      cornerRadius: 4,
+      // Keep touch hit target >= 44x44 screen pixels across zoom levels.
+      hitFunc: (context, shape) => {
+        const stageScale = Math.max(0.1, this._stage.scaleX());
+        const minLocal = CANVAS_CONFIG.TOUCH_TARGET_PX / stageScale;
+        const hitW = Math.max(shape.width(), minLocal);
+        const hitH = Math.max(shape.height(), minLocal);
+        const offsetX = (shape.width() - hitW) / 2;
+        const offsetY = (shape.height() - hitH) / 2;
+        context.beginPath();
+        context.rect(offsetX, offsetY, hitW, hitH);
+        context.closePath();
+        context.fillStrokeShape(shape);
+      },
+    });
+
+    const btnText = new window.Konva.Text({
+      name: "shelf-products-btn-text",
+      x: 0,
+      y: 0,
+      width: btnW,
+      height: btnH,
+      text: `Items: ${itemCount}`,
+      fontSize: 10,
+      fontStyle: "700",
+      fill: CANVAS_CONFIG.SHELF_BTN_TEXT,
+      align: "center",
+      verticalAlign: "middle",
+      listening: false,
+    });
+
+    btnGroup.add(btnBg);
+    btnGroup.add(btnText);
+
+    btnGroup.on("mousedown touchstart", (evt) => {
+      evt.cancelBubble = true;
+    });
+    btnGroup.on("click tap", (evt) => {
+      evt.cancelBubble = true;
+      this._onOpenShelfProducts(shelf.shelf_number);
+    });
+    btnGroup.on("mouseenter", () => {
+      this._container.style.cursor = "pointer";
+    });
+    btnGroup.on("mouseleave", () => {
+      this._container.style.cursor = "";
+    });
+
+    return btnGroup;
+  }
+
+  _positionProductsButton(group, widthPx, heightPx) {
+    const btnGroup = group.findOne(".shelf-products-btn");
+    const btnBg = group.findOne(".shelf-products-btn-bg");
+    const btnText = group.findOne(".shelf-products-btn-text");
+    if (!btnGroup || !btnBg || !btnText) {
+      return;
+    }
+    const btnW = Math.min(Math.max(CANVAS_CONFIG.BUTTON_MIN_W_PX, widthPx - 8), 76);
+    const btnH = CANVAS_CONFIG.BUTTON_H_PX;
+    btnGroup.position({
+      x: Math.max(2, widthPx - btnW - 4),
+      y: Math.max(2, heightPx - btnH - 4),
+    });
+    btnBg.size({ width: btnW, height: btnH });
+    btnText.size({ width: btnW, height: btnH });
   }
 
   _handleShelfGeometryCommit(group, shelfNumber) {
@@ -396,9 +505,10 @@ export class StoreMapCanvas {
     if (labelNode) {
       labelNode.size({
         width: Math.max(12, widthPx - 12),
-        height: Math.max(12, heightPx - 12),
+        height: Math.max(12, heightPx - 28),
       });
     }
+    this._positionProductsButton(group, widthPx, heightPx);
     this._transformer.forceUpdate();
     this._shelvesLayer.batchDraw();
   }
@@ -481,17 +591,35 @@ export class StoreMapCanvas {
       }
       const isSaving = this._savingShelves.has(shelfNumber);
       const isSelected = shelfNumber === this._selectedShelfNumber;
+      const isHighlighted = this._highlightedShelves.has(shelfNumber);
+      const expiryStatus = group.getAttr("expiryStatus") || EXPIRY_STATUS.OK;
+
+      let fillColor = CANVAS_CONFIG.SHELF_FILL_COLOR;
+      let strokeColor = CANVAS_CONFIG.SHELF_STROKE_COLOR;
       if (isSaving) {
-        rectNode.fill(CANVAS_CONFIG.SHELF_SAVING_FILL);
+        fillColor = CANVAS_CONFIG.SHELF_SAVING_FILL;
+      } else if (expiryStatus === EXPIRY_STATUS.EXPIRED) {
+        fillColor = CANVAS_CONFIG.SHELF_EXPIRED_FILL;
+        strokeColor = CANVAS_CONFIG.SHELF_EXPIRED_STROKE;
+      } else if (expiryStatus === EXPIRY_STATUS.SOON) {
+        fillColor = CANVAS_CONFIG.SHELF_WARNING_FILL;
+        strokeColor = CANVAS_CONFIG.SHELF_WARNING_STROKE;
       } else if (isSelected) {
-        rectNode.fill(CANVAS_CONFIG.SHELF_SELECTED_FILL);
-      } else {
-        rectNode.fill(CANVAS_CONFIG.SHELF_FILL_COLOR);
+        fillColor = CANVAS_CONFIG.SHELF_SELECTED_FILL;
       }
-      rectNode.stroke(
-        isSelected ? CANVAS_CONFIG.SHELF_SELECTED_STROKE : CANVAS_CONFIG.SHELF_STROKE_COLOR
-      );
-      rectNode.strokeWidth(isSelected ? 2.5 : 1.5);
+
+      if (isHighlighted) {
+        strokeColor = CANVAS_CONFIG.SHELF_MATCH_STROKE;
+      } else if (isSelected && expiryStatus === EXPIRY_STATUS.OK) {
+        strokeColor = CANVAS_CONFIG.SHELF_SELECTED_STROKE;
+      }
+
+      rectNode.fill(fillColor);
+      rectNode.stroke(strokeColor);
+      rectNode.strokeWidth(isHighlighted ? 3.5 : isSelected ? 2.5 : 1.5);
+      rectNode.shadowColor(CANVAS_CONFIG.SHELF_MATCH_STROKE);
+      rectNode.shadowBlur(isHighlighted ? 10 : 0);
+      rectNode.shadowOpacity(isHighlighted ? 0.45 : 0);
     }
   }
 

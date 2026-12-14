@@ -247,3 +247,36 @@ export function deleteShelf(supermarketId, shelfNumber, force = false) {
     { method: "DELETE" }
   );
 }
+
+/** Add product to shelf. */
+export function addProduct(supermarketId, payload) {
+  return apiRequest(`/stores/${encodeURIComponent(supermarketId)}/products`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+/** Update product details or shelf. */
+export function updateProduct(supermarketId, productId, payload) {
+  return apiRequest(
+    `/stores/${encodeURIComponent(supermarketId)}/products/${encodeURIComponent(productId)}`,
+    { method: "PATCH", body: payload }
+  );
+}
+
+/** Delete product from shelf. */
+export function deleteProduct(supermarketId, productId) {
+  return apiRequest(
+    `/stores/${encodeURIComponent(supermarketId)}/products/${encodeURIComponent(productId)}`,
+    { method: "DELETE" }
+  );
+}
+
+/** Search store products with optional AbortSignal. */
+export function searchProducts(supermarketId, queryText, { signal } = {}) {
+  const params = new URLSearchParams({ q: queryText });
+  return apiRequest(
+    `/stores/${encodeURIComponent(supermarketId)}/products/search?${params.toString()}`,
+    { signal }
+  );
+}

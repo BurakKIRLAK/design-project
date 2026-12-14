@@ -1,10 +1,12 @@
-/** Application UI controller, state sync, and modal handlers. */
+/** Application UI controller, state sync, search, and product drawer. */
 
 import {
+  addProduct,
   addShelf,
   createDemoSession,
   createStore,
   deleteDemoSession,
+  deleteProduct,
   deleteShelf,
   fetchConfig,
   fetchCurrentUser,
@@ -13,10 +15,12 @@ import {
   getSavedStoreId,
   listStores,
   loginManager,
+  searchProducts,
   setApiLifecycleHandlers,
   setAuthToken,
   setDemoSessionId,
   setSavedStoreId,
+  updateProduct,
   updateShelf,
 } from "./api.js";
 import { StoreMapCanvas } from "./canvas.js";
@@ -24,21 +28,35 @@ import {
   ALERT_TYPES,
   CANVAS_CONFIG,
   ERROR_CODES,
+  EXPIRY_STATUS,
   RUNTIME_CONFIG,
+  TEXT_LIMITS,
   UI_TIMERS,
   applyServerConfig,
 } from "./constants.js";
 import {
+  formatDate,
   formatDurationShort,
+  getProductExpiryInfo,
   hideAlert,
   setLoading,
   showAlert,
   snapToGrid,
+  triggerHaptic,
   validateLoginForm,
+  validateProductForm,
   validateShelfForm,
   validateShelfInStore,
   validateStoreForm,
 } from "./helpers.js";
+
+const FOCUSABLE_SELECTOR = [
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[tabindex]:not([tabindex='-1'])",
+].join(", ");
 
 const state = {
   isDemo: true,
@@ -48,14 +66,20 @@ const state = {
   stores: [],
   activeStoreId: null,
   selectedShelfNumber: null,
+  activeDrawerTab: "products",
+  editingProductId: null,
   isEditMode: false,
   isActionLocked: false,
   savingShelvesCount: 0,
   confirmCallback: null,
+  lastFocusedBeforeModal: null,
+  lastFocusedBeforeDrawer: null,
 };
 
 let mapCanvas = null;
 let demoTickTimer = null;
+let searchDebounceTimer = null;
+let searchAbortController = null;
 
 function getEl(id) {
   return document.getElementById(id);
@@ -71,6 +95,16 @@ function getSelectedShelf() {
     return null;
   }
   return (store.shelves || []).find((shelf) => shelf.shelf_number === state.selectedShelfNumber) || null;
+}
+
+function getExpiryCssClass(status) {
+  if (status === EXPIRY_STATUS.EXPIRED) {
+    return "is-expired";
+  }
+  if (status === EXPIRY_STATUS.SOON) {
+    return "is-soon";
+  }
+  return "is-ok";
 }
 
 function updateDemoStatus(demoStatus) {
@@ -143,6 +177,46 @@ function renderStoreSwitcher() {
     : "--";
 }
 
+function renderStoreSummary() {
+  const store = getActiveStore();
+  const shelvesEl = getEl("summary-shelves");
+  const productsEl = getEl("summary-products");
+  const expiredEl = getEl("summary-expired");
+  const soonEl = getEl("summary-soon");
+
+  if (!store) {
+    shelvesEl.textContent = "Shelves: 0";
+    productsEl.textContent = "Products: 0";
+    expiredEl.hidden = true;
+    soonEl.hidden = true;
+    return;
+  }
+
+  const shelves = store.shelves || [];
+  let totalProducts = 0;
+  let expiredCount = 0;
+  let soonCount = 0;
+
+  for (const shelf of shelves) {
+    for (const product of shelf.products || []) {
+      totalProducts += 1;
+      const info = getProductExpiryInfo(product.expiration_date);
+      if (info.status === EXPIRY_STATUS.EXPIRED) {
+        expiredCount += 1;
+      } else if (info.status === EXPIRY_STATUS.SOON) {
+        soonCount += 1;
+      }
+    }
+  }
+
+  shelvesEl.textContent = `Shelves: ${shelves.length}`;
+  productsEl.textContent = `Products: ${totalProducts}`;
+  expiredEl.textContent = `Expired: ${expiredCount}`;
+  expiredEl.hidden = expiredCount === 0;
+  soonEl.textContent = `Expiring soon: ${soonCount}`;
+  soonEl.hidden = soonCount === 0;
+}
+
 function renderEmptyMapHint() {
   const store = getActiveStore();
   const emptyBox = getEl("map-empty-state");
@@ -170,16 +244,105 @@ function renderModeControls() {
   addShelfBtn.disabled = state.isActionLocked || !getActiveStore();
 }
 
-function renderInspector() {
+function setDrawerTab(tabName) {
+  state.activeDrawerTab = tabName === "layout" ? "layout" : "products";
+  const isProducts = state.activeDrawerTab === "products";
+
+  getEl("tab-btn-products").classList.toggle("is-active", isProducts);
+  getEl("tab-btn-products").setAttribute("aria-selected", isProducts ? "true" : "false");
+  getEl("tab-btn-layout").classList.toggle("is-active", !isProducts);
+  getEl("tab-btn-layout").setAttribute("aria-selected", !isProducts ? "true" : "false");
+
+  getEl("tab-panel-products").hidden = !isProducts;
+  getEl("tab-panel-layout").hidden = isProducts;
+}
+
+function renderShelfProducts(shelf) {
+  const listEl = getEl("shelf-products-list");
+  const emptyEl = getEl("shelf-products-empty");
+  const summaryEl = getEl("shelf-products-summary");
+  const addBtn = getEl("btn-open-add-product");
+  const products = shelf.products || [];
+
+  listEl.textContent = "";
+  addBtn.disabled = state.isActionLocked;
+  summaryEl.textContent = `${products.length} product${products.length === 1 ? "" : "s"}`;
+  emptyEl.hidden = products.length > 0;
+
+  for (const product of products) {
+    const expiryInfo = getProductExpiryInfo(product.expiration_date);
+    const card = document.createElement("li");
+    card.className = "product-card";
+
+    const topRow = document.createElement("div");
+    topRow.className = "product-card-top";
+
+    const titleWrap = document.createElement("div");
+    const nameEl = document.createElement("div");
+    nameEl.className = "product-name";
+    nameEl.textContent = product.name;
+
+    const metaEl = document.createElement("div");
+    metaEl.className = "product-meta";
+    metaEl.textContent = `Barcode: ${product.barcode} · Exp: ${formatDate(product.expiration_date)}`;
+
+    titleWrap.appendChild(nameEl);
+    titleWrap.appendChild(metaEl);
+
+    const pillEl = document.createElement("span");
+    pillEl.className = `expiry-pill ${getExpiryCssClass(expiryInfo.status)}`;
+    pillEl.textContent = expiryInfo.label;
+
+    topRow.appendChild(titleWrap);
+    topRow.appendChild(pillEl);
+
+    const actionsRow = document.createElement("div");
+    actionsRow.className = "product-card-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn btn-secondary";
+    editBtn.textContent = "Edit";
+    editBtn.disabled = state.isActionLocked;
+    editBtn.addEventListener("click", () => openProductModal(shelf.shelf_number, product));
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "btn btn-danger";
+    deleteBtn.textContent = "Remove";
+    deleteBtn.disabled = state.isActionLocked;
+    deleteBtn.addEventListener("click", () => requestDeleteProduct(product));
+
+    actionsRow.appendChild(editBtn);
+    actionsRow.appendChild(deleteBtn);
+
+    card.appendChild(topRow);
+    card.appendChild(actionsRow);
+    listEl.appendChild(card);
+  }
+}
+
+function renderInspector({ focusDrawer = false } = {}) {
   const panel = getEl("shelf-inspector");
   const shelf = getSelectedShelf();
   if (!shelf) {
+    const wasOpen = !panel.hidden;
     panel.hidden = true;
+    if (wasOpen && state.lastFocusedBeforeDrawer && document.contains(state.lastFocusedBeforeDrawer)) {
+      state.lastFocusedBeforeDrawer.focus();
+      state.lastFocusedBeforeDrawer = null;
+    }
     return;
   }
 
+  if (panel.hidden && document.activeElement instanceof HTMLElement) {
+    state.lastFocusedBeforeDrawer = document.activeElement;
+  }
   panel.hidden = false;
-  getEl("inspector-title").textContent = `Shelf #${shelf.shelf_number}`;
+  getEl("inspector-title").textContent = `Shelf #${shelf.shelf_number} — ${shelf.label}`;
+  setDrawerTab(state.activeDrawerTab);
+  renderShelfProducts(shelf);
+
   getEl("edit-shelf-label").value = shelf.label;
   getEl("edit-shelf-x").value = String(shelf.x);
   getEl("edit-shelf-y").value = String(shelf.y);
@@ -195,17 +358,38 @@ function renderInspector() {
   getEl("btn-save-shelf").disabled = !canEdit;
   getEl("btn-delete-shelf").disabled = !canEdit;
   getEl("inspector-readonly-hint").hidden = state.isEditMode;
+
+  if (focusDrawer) {
+    const focusTarget =
+      state.activeDrawerTab === "products" ? getEl("btn-open-add-product") : getEl("btn-inspector-close");
+    if (focusTarget) {
+      focusTarget.focus();
+    }
+  }
 }
 
 function syncSavingIndicator() {
   getEl("map-saving-pill").hidden = state.savingShelvesCount <= 0;
 }
 
+function selectShelfOnMap(shelfNumber, { tab = null, focusDrawer = false } = {}) {
+  if (tab) {
+    state.activeDrawerTab = tab;
+  }
+  state.selectedShelfNumber = shelfNumber;
+  if (mapCanvas) {
+    mapCanvas.selectShelf(shelfNumber);
+  }
+  renderInspector({ focusDrawer });
+}
+
 function selectActiveStore(storeId) {
+  clearSearchState();
   state.activeStoreId = storeId;
   state.selectedShelfNumber = null;
   setSavedStoreId(storeId);
   renderStoreSwitcher();
+  renderStoreSummary();
   if (mapCanvas) {
     mapCanvas.setStore(getActiveStore());
     mapCanvas.setEditMode(state.isEditMode);
@@ -218,16 +402,27 @@ function selectActiveStore(storeId) {
 function syncStoreDataToCanvas() {
   const active = getActiveStore();
   if (mapCanvas) {
-    mapCanvas.setStore(active);
+    mapCanvas.refreshStore(active);
     mapCanvas.setEditMode(state.isEditMode);
     if (state.selectedShelfNumber !== null) {
       mapCanvas.selectShelf(state.selectedShelfNumber);
     }
   }
   renderStoreSwitcher();
+  renderStoreSummary();
   renderEmptyMapHint();
   renderModeControls();
   renderInspector();
+}
+
+function getVisibleModal() {
+  return Array.from(document.querySelectorAll(".modal-backdrop")).find((el) => !el.hidden) || null;
+}
+
+function getFocusableElements(container) {
+  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+    (el) => el instanceof HTMLElement && el.offsetParent !== null
+  );
 }
 
 function openModal(modalId) {
@@ -235,10 +430,15 @@ function openModal(modalId) {
   if (!modal) {
     return;
   }
+  if (!getVisibleModal() && document.activeElement instanceof HTMLElement) {
+    state.lastFocusedBeforeModal = document.activeElement;
+  }
   modal.hidden = false;
-  const firstInput = modal.querySelector("input, button");
-  if (firstInput) {
-    firstInput.focus();
+  const focusables = getFocusableElements(modal);
+  const firstInput = focusables.find((el) => el.tagName === "INPUT" || el.tagName === "SELECT");
+  const target = firstInput || focusables[0];
+  if (target) {
+    target.focus();
   }
 }
 
@@ -247,12 +447,48 @@ function closeModal(modalId) {
   if (modal) {
     modal.hidden = true;
   }
+  if (
+    !getVisibleModal() &&
+    state.lastFocusedBeforeModal &&
+    document.contains(state.lastFocusedBeforeModal)
+  ) {
+    state.lastFocusedBeforeModal.focus();
+    state.lastFocusedBeforeModal = null;
+  }
 }
 
 function closeAllModals() {
   document.querySelectorAll(".modal-backdrop").forEach((modal) => {
     modal.hidden = true;
   });
+  if (state.lastFocusedBeforeModal && document.contains(state.lastFocusedBeforeModal)) {
+    state.lastFocusedBeforeModal.focus();
+    state.lastFocusedBeforeModal = null;
+  }
+}
+
+function handleModalFocusTrap(evt) {
+  if (evt.key !== "Tab") {
+    return;
+  }
+  const activeModal = getVisibleModal();
+  if (!activeModal) {
+    return;
+  }
+  const focusables = getFocusableElements(activeModal);
+  if (focusables.length === 0) {
+    evt.preventDefault();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (evt.shiftKey && (document.activeElement === first || !activeModal.contains(document.activeElement))) {
+    evt.preventDefault();
+    last.focus();
+  } else if (!evt.shiftKey && document.activeElement === last) {
+    evt.preventDefault();
+    first.focus();
+  }
 }
 
 function showDemoLimitModal({ title, message }) {
@@ -275,9 +511,11 @@ function getActionLockButtons() {
     getEl("btn-add-shelf"),
     getEl("btn-submit-store"),
     getEl("btn-submit-shelf"),
+    getEl("btn-submit-product"),
     getEl("btn-submit-login"),
     getEl("btn-save-shelf"),
     getEl("btn-delete-shelf"),
+    getEl("btn-open-add-product"),
     getEl("btn-demo-restart"),
     getEl("btn-confirm-accept"),
   ];
@@ -357,6 +595,7 @@ async function initializeSession() {
 function applyInputConstraintsFromConfig() {
   const storeLimits = RUNTIME_CONFIG.store_limits;
   const shelfLimits = RUNTIME_CONFIG.shelf_limits;
+  const barcodeLimits = RUNTIME_CONFIG.barcode_limits;
   const step = String(RUNTIME_CONFIG.grid_snap_step_m);
 
   getEl("new-store-width").min = String(storeLimits.min_width_m);
@@ -382,6 +621,275 @@ function applyInputConstraintsFromConfig() {
     getEl(id).max = String(shelfLimits.max_height_m);
     getEl(id).step = step;
   }
+
+  getEl("product-name").maxLength = TEXT_LIMITS.MAX_NAME;
+  getEl("product-barcode").minLength = barcodeLimits.min_length;
+  getEl("product-barcode").maxLength = barcodeLimits.max_length;
+  getEl("product-search-input").maxLength = TEXT_LIMITS.MAX_NAME;
+}
+
+function populateProductShelfOptions(store, selectedShelfNumber) {
+  const select = getEl("product-shelf-select");
+  select.textContent = "";
+  for (const shelf of store?.shelves || []) {
+    const option = document.createElement("option");
+    option.value = String(shelf.shelf_number);
+    option.textContent = `#${shelf.shelf_number} ${shelf.label}`;
+    option.selected = shelf.shelf_number === selectedShelfNumber;
+    select.appendChild(option);
+  }
+}
+
+function openProductModal(defaultShelfNumber, product = null) {
+  const store = getActiveStore();
+  if (!store || !store.shelves || store.shelves.length === 0) {
+    showAlert("Add a shelf before adding products.", ALERT_TYPES.WARNING);
+    return;
+  }
+
+  state.editingProductId = product ? product.product_id : null;
+  getEl("product-modal-title").textContent = product ? "Edit Product" : "Add Product";
+  getEl("btn-submit-product").textContent = product ? "Save Changes" : "Add Product";
+
+  getEl("product-name").value = product ? product.name : "";
+  getEl("product-barcode").value = product ? product.barcode : "";
+  getEl("product-expiry").value = product ? formatDate(product.expiration_date) : formatDate(new Date());
+  populateProductShelfOptions(store, product ? product.shelf_number : defaultShelfNumber);
+
+  openModal("modal-product");
+}
+
+async function handleProductSubmit(evt) {
+  evt.preventDefault();
+  const store = getActiveStore();
+  if (!store) {
+    return;
+  }
+
+  const name = getEl("product-name").value;
+  const barcode = getEl("product-barcode").value;
+  const expirationDate = getEl("product-expiry").value;
+  const shelfNumber = Number(getEl("product-shelf-select").value);
+
+  const validationError = validateProductForm({ name, barcode, expirationDate, shelfNumber });
+  if (validationError) {
+    showAlert(validationError, ALERT_TYPES.WARNING);
+    return;
+  }
+
+  const payload = {
+    name: name.trim(),
+    barcode: barcode.trim(),
+    expiration_date: formatDate(expirationDate),
+    shelf_number: shelfNumber,
+  };
+
+  await withActionLock(async () => {
+    try {
+      if (state.editingProductId) {
+        const updated = await updateProduct(store.supermarket_id, state.editingProductId, payload);
+        if (updated.demo_status) {
+          updateDemoStatus(updated.demo_status);
+        }
+        replaceProductInStore(store, updated);
+        state.selectedShelfNumber = updated.shelf_number;
+        closeModal("modal-product");
+        syncStoreDataToCanvas();
+        triggerHaptic();
+        showAlert(`Updated '${updated.name}'.`, ALERT_TYPES.SUCCESS);
+      } else {
+        const created = await addProduct(store.supermarket_id, payload);
+        if (created.demo_status) {
+          updateDemoStatus(created.demo_status);
+        }
+        const targetShelf = (store.shelves || []).find((s) => s.shelf_number === created.shelf_number);
+        if (targetShelf) {
+          targetShelf.products = [...(targetShelf.products || []), created];
+        }
+        state.selectedShelfNumber = created.shelf_number;
+        closeModal("modal-product");
+        syncStoreDataToCanvas();
+        triggerHaptic();
+        showAlert(`Added '${created.name}' to Shelf #${created.shelf_number}.`, ALERT_TYPES.SUCCESS);
+      }
+    } catch (err) {
+      showAlert(err.message || "Could not save product.", ALERT_TYPES.ERROR);
+    }
+  });
+}
+
+function replaceProductInStore(store, updatedProduct) {
+  for (const shelf of store.shelves || []) {
+    shelf.products = (shelf.products || []).filter((p) => p.product_id !== updatedProduct.product_id);
+  }
+  const targetShelf = (store.shelves || []).find(
+    (s) => s.shelf_number === updatedProduct.shelf_number
+  );
+  if (targetShelf) {
+    targetShelf.products = [...(targetShelf.products || []), updatedProduct];
+  }
+}
+
+function requestDeleteProduct(product) {
+  const store = getActiveStore();
+  if (!store) {
+    return;
+  }
+  openConfirmModal({
+    title: "Remove Product?",
+    message: `Remove '${product.name}' (${product.barcode}) from Shelf #${product.shelf_number}?`,
+    onConfirm: async () => {
+      await withActionLock(async () => {
+        try {
+          const result = await deleteProduct(store.supermarket_id, product.product_id);
+          if (result && result.demo_status) {
+            updateDemoStatus(result.demo_status);
+          }
+          for (const shelf of store.shelves || []) {
+            shelf.products = (shelf.products || []).filter(
+              (item) => item.product_id !== product.product_id
+            );
+          }
+          syncStoreDataToCanvas();
+          triggerHaptic();
+          showAlert(`Removed '${product.name}'.`, ALERT_TYPES.SUCCESS);
+        } catch (err) {
+          showAlert(err.message || "Could not remove product.", ALERT_TYPES.ERROR);
+        }
+      });
+    },
+  });
+}
+
+function clearSearchState() {
+  if (searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  if (searchAbortController) {
+    searchAbortController.abort();
+    searchAbortController = null;
+  }
+  const input = getEl("product-search-input");
+  if (input) {
+    input.value = "";
+  }
+  getEl("btn-search-clear").hidden = true;
+  getEl("search-loading-pill").hidden = true;
+  getEl("search-results-panel").hidden = true;
+  getEl("search-results-panel").textContent = "";
+  if (mapCanvas) {
+    mapCanvas.setHighlightedShelves([]);
+  }
+}
+
+function renderSearchResults(products, query) {
+  const panel = getEl("search-results-panel");
+  panel.textContent = "";
+
+  if (!query) {
+    panel.hidden = true;
+    return;
+  }
+  if (products.length === 0) {
+    const emptyMsg = document.createElement("div");
+    emptyMsg.className = "hint-text";
+    emptyMsg.textContent = `No products matching '${query}'.`;
+    panel.appendChild(emptyMsg);
+    panel.hidden = false;
+    return;
+  }
+
+  for (const product of products) {
+    const info = getProductExpiryInfo(product.expiration_date);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "search-result-item";
+
+    const left = document.createElement("div");
+    const title = document.createElement("div");
+    title.className = "search-result-title";
+    title.textContent = product.name;
+
+    const meta = document.createElement("div");
+    meta.className = "search-result-meta";
+    meta.textContent = `Shelf #${product.shelf_number} · ${product.barcode}`;
+    left.appendChild(title);
+    left.appendChild(meta);
+
+    const badge = document.createElement("span");
+    badge.className = `expiry-pill ${getExpiryCssClass(info.status)}`;
+    badge.textContent = info.label;
+
+    btn.appendChild(left);
+    btn.appendChild(badge);
+    btn.addEventListener("click", () => {
+      triggerHaptic();
+      panel.hidden = true;
+      selectShelfOnMap(product.shelf_number, { tab: "products", focusDrawer: true });
+    });
+
+    panel.appendChild(btn);
+  }
+  panel.hidden = false;
+}
+
+function handleSearchInput(rawQuery) {
+  const trimmed = rawQuery.trim();
+  getEl("btn-search-clear").hidden = rawQuery.length === 0;
+
+  if (searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  if (searchAbortController) {
+    searchAbortController.abort();
+    searchAbortController = null;
+  }
+
+  const store = getActiveStore();
+  if (!trimmed || !store) {
+    getEl("search-loading-pill").hidden = true;
+    getEl("search-results-panel").hidden = true;
+    if (mapCanvas) {
+      mapCanvas.setHighlightedShelves([]);
+    }
+    return;
+  }
+
+  searchDebounceTimer = window.setTimeout(async () => {
+    const controller = new AbortController();
+    searchAbortController = controller;
+    getEl("search-loading-pill").hidden = false;
+
+    try {
+      const response = await searchProducts(store.supermarket_id, trimmed, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (response.demo_status) {
+        updateDemoStatus(response.demo_status);
+      }
+      const matchedProducts = response.products || [];
+      const shelfNumbers = matchedProducts.map((item) => item.shelf_number);
+      if (mapCanvas) {
+        mapCanvas.setHighlightedShelves(shelfNumbers);
+      }
+      renderSearchResults(matchedProducts, trimmed);
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return;
+      }
+      showAlert(err.message || "Search failed.", ALERT_TYPES.ERROR);
+    } finally {
+      if (searchAbortController === controller) {
+        getEl("search-loading-pill").hidden = true;
+        searchAbortController = null;
+      }
+    }
+  }, UI_TIMERS.SEARCH_DEBOUNCE_MS);
 }
 
 async function handleShelfCommitRect(shelfNumber, nextRect, prevRect) {
@@ -425,6 +933,7 @@ async function handleShelfCommitRect(shelfNumber, nextRect, prevRect) {
     if (updated.demo_status) {
       updateDemoStatus(updated.demo_status);
     }
+    triggerHaptic();
     showAlert(`Saved Shelf #${shelfNumber}.`, ALERT_TYPES.SUCCESS);
   } catch (err) {
     // Revert locally stored geometry when server rejects update.
@@ -467,6 +976,7 @@ async function handleCreateStoreSubmit(evt) {
       closeModal("modal-new-store");
       getEl("form-new-store").reset();
       selectActiveStore(created.supermarket_id);
+      triggerHaptic();
       showAlert(`Created '${created.name}'.`, ALERT_TYPES.SUCCESS);
     } catch (err) {
       showAlert(err.message || "Could not create supermarket.", ALERT_TYPES.ERROR);
@@ -510,9 +1020,11 @@ async function handleAddShelfSubmit(evt) {
       }
       store.shelves = [...(store.shelves || []), created];
       state.selectedShelfNumber = created.shelf_number;
+      state.activeDrawerTab = "layout";
       closeModal("modal-add-shelf");
       getEl("form-add-shelf").reset();
       syncStoreDataToCanvas();
+      triggerHaptic();
       showAlert(`Added Shelf #${created.shelf_number}.`, ALERT_TYPES.SUCCESS);
     } catch (err) {
       showAlert(err.message || "Could not add shelf.", ALERT_TYPES.ERROR);
@@ -569,6 +1081,7 @@ async function handleSaveInspectorSubmit(evt) {
         updateDemoStatus(updated.demo_status);
       }
       syncStoreDataToCanvas();
+      triggerHaptic();
       showAlert(`Updated Shelf #${shelf.shelf_number}.`, ALERT_TYPES.SUCCESS);
     } catch (err) {
       showAlert(err.message || "Could not update shelf.", ALERT_TYPES.ERROR);
@@ -586,12 +1099,14 @@ async function executeShelfDelete(store, shelfNumber, force) {
       store.shelves = (store.shelves || []).filter((item) => item.shelf_number !== shelfNumber);
       state.selectedShelfNumber = null;
       syncStoreDataToCanvas();
+      triggerHaptic();
       showAlert(`Deleted Shelf #${shelfNumber}.`, ALERT_TYPES.SUCCESS);
     } catch (err) {
       if (!force && err.status === 409 && err.code === ERROR_CODES.CONFLICT) {
         openConfirmModal({
           title: `Delete Non-Empty Shelf #${shelfNumber}?`,
-          message: "This shelf still contains products. Delete the shelf and its products anyway?",
+          message:
+            "Remove products before deleting this shelf, or confirm to delete the shelf and all its products.",
           onConfirm: () => executeShelfDelete(store, shelfNumber, true),
         });
         return;
@@ -611,7 +1126,20 @@ function handleDeleteShelfClick() {
   if (!store || !shelf) {
     return;
   }
-  executeShelfDelete(store, shelf.shelf_number, false);
+  if ((shelf.products || []).length > 0) {
+    openConfirmModal({
+      title: `Delete Non-Empty Shelf #${shelf.shelf_number}?`,
+      message:
+        "Remove products before deleting this shelf, or confirm to delete the shelf and all its products.",
+      onConfirm: () => executeShelfDelete(store, shelf.shelf_number, true),
+    });
+    return;
+  }
+  openConfirmModal({
+    title: `Delete Shelf #${shelf.shelf_number}?`,
+    message: `Are you sure you want to delete '${shelf.label}'?`,
+    onConfirm: () => executeShelfDelete(store, shelf.shelf_number, false),
+  });
 }
 
 async function handleLoginSubmit(evt) {
@@ -640,6 +1168,7 @@ async function handleLoginSubmit(evt) {
       getEl("form-login").reset();
       renderTopBarStatus();
       await loadStoresAndRender();
+      triggerHaptic();
       showAlert(`Signed in as ${result.user.username}.`, ALERT_TYPES.SUCCESS);
     } catch (err) {
       showAlert(err.message || "Sign in failed.", ALERT_TYPES.ERROR);
@@ -658,6 +1187,7 @@ async function handleRestartDemo() {
       updateDemoStatus(created.demo_status);
       closeAllModals();
       await loadStoresAndRender();
+      triggerHaptic();
       showAlert("Started a fresh demo session.", ALERT_TYPES.SUCCESS);
     } catch (err) {
       showAlert(err.message || "Unable to restart demo.", ALERT_TYPES.ERROR);
@@ -670,9 +1200,16 @@ function toggleEditMode() {
   if (mapCanvas) {
     mapCanvas.setEditMode(state.isEditMode);
   }
+  triggerHaptic();
   renderModeControls();
   renderEmptyMapHint();
   renderInspector();
+  showAlert(
+    state.isEditMode
+      ? "Edit Mode enabled. Drag or resize shelves on the map."
+      : "View Mode enabled. Shelves are locked against accidental drags.",
+    ALERT_TYPES.INFO
+  );
 }
 
 function suggestNextShelfNumber(store) {
@@ -722,6 +1259,26 @@ function bindDomEvents() {
     );
   });
 
+  getEl("product-search-input").addEventListener("input", (evt) => {
+    handleSearchInput(evt.target.value);
+  });
+  getEl("btn-search-clear").addEventListener("click", () => {
+    clearSearchState();
+    getEl("product-search-input").focus();
+  });
+
+  getEl("tab-btn-products").addEventListener("click", () => setDrawerTab("products"));
+  getEl("tab-btn-layout").addEventListener("click", () => setDrawerTab("layout"));
+
+  getEl("btn-open-add-product").addEventListener("click", () => {
+    const shelf = getSelectedShelf();
+    if (!shelf) {
+      showAlert("Select a shelf first.", ALERT_TYPES.WARNING);
+      return;
+    }
+    openProductModal(shelf.shelf_number, null);
+  });
+
   getEl("btn-mode-toggle").addEventListener("click", toggleEditMode);
 
   getEl("btn-add-shelf").addEventListener("click", () => {
@@ -755,15 +1312,12 @@ function bindDomEvents() {
   });
 
   getEl("btn-inspector-close").addEventListener("click", () => {
-    state.selectedShelfNumber = null;
-    if (mapCanvas) {
-      mapCanvas.selectShelf(null);
-    }
-    renderInspector();
+    selectShelfOnMap(null);
   });
 
   getEl("form-new-store").addEventListener("submit", handleCreateStoreSubmit);
   getEl("form-add-shelf").addEventListener("submit", handleAddShelfSubmit);
+  getEl("form-product").addEventListener("submit", handleProductSubmit);
   getEl("shelf-edit-form").addEventListener("submit", handleSaveInspectorSubmit);
   getEl("btn-delete-shelf").addEventListener("click", handleDeleteShelfClick);
   getEl("form-login").addEventListener("submit", handleLoginSubmit);
@@ -789,13 +1343,37 @@ function bindDomEvents() {
     });
   });
 
+  document.addEventListener("click", (evt) => {
+    const wrapper = document.querySelector(".search-wrapper");
+    if (wrapper && evt.target instanceof Node && !wrapper.contains(evt.target)) {
+      getEl("search-results-panel").hidden = true;
+    }
+  });
+
   document.addEventListener("keydown", (evt) => {
-    const tag = evt.target && evt.target.tagName ? evt.target.tagName.toLowerCase() : "";
-    const isTyping = tag === "input" || tag === "textarea" || tag === "select";
+    handleModalFocusTrap(evt);
+
+    const activeModal = getVisibleModal();
     if (evt.key === "Escape") {
-      closeAllModals();
+      if (activeModal) {
+        closeModal(activeModal.id);
+        return;
+      }
+      if (!getEl("search-results-panel").hidden) {
+        getEl("search-results-panel").hidden = true;
+        return;
+      }
+      if (state.selectedShelfNumber !== null) {
+        selectShelfOnMap(null);
+      }
       return;
     }
+
+    if (activeModal) {
+      return;
+    }
+    const tag = evt.target && evt.target.tagName ? evt.target.tagName.toLowerCase() : "";
+    const isTyping = tag === "input" || tag === "textarea" || tag === "select";
     if (isTyping) {
       return;
     }
@@ -846,11 +1424,12 @@ async function bootApp() {
   try {
     mapCanvas = new StoreMapCanvas(getEl("map-stage-container"), {
       onSelectShelf: (shelfNumber) => {
-        state.selectedShelfNumber = shelfNumber;
-        if (mapCanvas) {
-          mapCanvas.selectShelf(shelfNumber);
-        }
-        renderInspector();
+        const nextTab = state.isEditMode ? "layout" : "products";
+        selectShelfOnMap(shelfNumber, { tab: shelfNumber === null ? null : nextTab });
+      },
+      onOpenShelfProducts: (shelfNumber) => {
+        triggerHaptic();
+        selectShelfOnMap(shelfNumber, { tab: "products", focusDrawer: true });
       },
       onCommitShelfRect: handleShelfCommitRect,
     });

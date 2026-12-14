@@ -63,6 +63,9 @@ export const CANVAS_CONFIG = Object.freeze({
   CANVAS_PADDING_PX: 24,
   DRAG_DISTANCE_PX: 9,
   MIN_DRAW_AREA_PX: 120,
+  TOUCH_TARGET_PX: 44,
+  BUTTON_MIN_W_PX: 54,
+  BUTTON_H_PX: 22,
   GRID_BG_COLOR: "#ffffff",
   GRID_BORDER_COLOR: "#334155",
   GRID_MAJOR_COLOR: "#cbd5e1",
@@ -70,15 +73,30 @@ export const CANVAS_CONFIG = Object.freeze({
   GRID_LABEL_COLOR: "#64748b",
   SHELF_FILL_COLOR: "#dbeafe",
   SHELF_SELECTED_FILL: "#bfdbfe",
-  SHELF_SAVING_FILL: "#fef3c7",
+  SHELF_SAVING_FILL: "#e0f2fe",
+  SHELF_WARNING_FILL: "#fef3c7",
+  SHELF_WARNING_STROKE: "#d97706",
+  SHELF_EXPIRED_FILL: "#fee2e2",
+  SHELF_EXPIRED_STROKE: "#dc2626",
   SHELF_STROKE_COLOR: "#1d4ed8",
   SHELF_SELECTED_STROKE: "#0f766e",
+  SHELF_MATCH_STROKE: "#7c3aed",
+  SHELF_BTN_FILL: "#1e293b",
+  SHELF_BTN_TEXT: "#ffffff",
   SHELF_TEXT_COLOR: "#0f172a",
+});
+
+export const EXPIRY_STATUS = Object.freeze({
+  EXPIRED: "expired",
+  SOON: "soon",
+  OK: "ok",
 });
 
 export const UI_TIMERS = Object.freeze({
   ALERT_AUTO_HIDE_MS: 5000,
   DEMO_TICK_INTERVAL_MS: 30000,
+  SEARCH_DEBOUNCE_MS: 300,
+  HAPTIC_TAP_MS: 12,
 });
 
 export const ALERT_TYPES = Object.freeze({
