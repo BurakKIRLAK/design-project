@@ -696,8 +696,7 @@ class SqlStoreBackend:
             updated = store.apply_batch_shelf_layout(updates)
             saved = await self._store_repo.batch_update_shelves(target.supermarket_id, updated)
             per_shelf = {
-                shelf.shelf_number: store.get_shelf_warnings(shelf.shelf_number)
-                for shelf in saved
+                shelf.shelf_number: store.get_shelf_warnings(shelf.shelf_number) for shelf in saved
             }
             warnings = [msg for msgs in per_shelf.values() for msg in msgs]
             return BatchLayoutResult(shelves=saved, warnings=warnings, shelf_warnings=per_shelf)
