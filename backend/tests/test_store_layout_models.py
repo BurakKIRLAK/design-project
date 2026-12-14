@@ -238,7 +238,7 @@ class TestPhase7Models(unittest.TestCase):
             StoreFixtureSpec("f1", FIXTURE_TYPE_CHECKOUT, FloorRect(0, 0, 1, 1), open_side="up"),
         ]:
             with self.subTest(bad_fix=bad_fix), self.assertRaises(ValidationError):
-                StoreFixture(bad_fix)  # type: ignore[arg-type]
+                StoreFixture(bad_fix)
 
         tpl = make_template()
         tpl.name = "Updated Preset"
@@ -251,4 +251,4 @@ class TestPhase7Models(unittest.TestCase):
             ShelfTemplateSpec("t1", "Bad", 2.0, 1.0, color="yellow"),
         ]:
             with self.subTest(bad_tpl=bad_tpl), self.assertRaises(ValidationError):
-                ShelfTemplate(bad_tpl)  # type: ignore[arg-type]
+                ShelfTemplate(bad_tpl)

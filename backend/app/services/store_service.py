@@ -292,7 +292,13 @@ class StoreService:
             target, specs
         )
         return ShelfBatchLayoutResponse(
-            shelves=[_shelf_to_response(shelf) for shelf in result.shelves],
+            shelves=[
+                _shelf_to_response(
+                    shelf,
+                    warnings=result.shelf_warnings.get(shelf.shelf_number),
+                )
+                for shelf in result.shelves
+            ],
             warnings=result.warnings,
             demo_status=demo_status,
         )

@@ -182,6 +182,7 @@ class BatchLayoutResult:
 
     shelves: list[Shelf]
     warnings: list[str]
+    shelf_warnings: dict[int, list[str]]
 
 
 @dataclass(frozen=True)
@@ -444,10 +445,12 @@ class DemoStoreBackend:
         def _op(session: DemoSession) -> BatchLayoutResult:
             store = self._get_store(session, target.supermarket_id)
             updated = store.apply_batch_shelf_layout(updates)
-            warnings = [
-                msg for shelf in updated for msg in store.get_shelf_warnings(shelf.shelf_number)
-            ]
-            return BatchLayoutResult(shelves=updated, warnings=warnings)
+            per_shelf = {
+                shelf.shelf_number: store.get_shelf_warnings(shelf.shelf_number)
+                for shelf in updated
+            }
+            warnings = [msg for msgs in per_shelf.values() for msg in msgs]
+            return BatchLayoutResult(shelves=updated, warnings=warnings, shelf_warnings=per_shelf)
 
         return await self._run_mutation(target.actor, _op)
 
@@ -692,10 +695,12 @@ class SqlStoreBackend:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             updated = store.apply_batch_shelf_layout(updates)
             saved = await self._store_repo.batch_update_shelves(target.supermarket_id, updated)
-            warnings = [
-                msg for shelf in saved for msg in store.get_shelf_warnings(shelf.shelf_number)
-            ]
-            return BatchLayoutResult(shelves=saved, warnings=warnings)
+            per_shelf = {
+                shelf.shelf_number: store.get_shelf_warnings(shelf.shelf_number)
+                for shelf in saved
+            }
+            warnings = [msg for msgs in per_shelf.values() for msg in msgs]
+            return BatchLayoutResult(shelves=saved, warnings=warnings, shelf_warnings=per_shelf)
 
         result = await self._run_mutation(target.actor, _persist)
         return result, None

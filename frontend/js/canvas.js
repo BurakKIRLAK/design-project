@@ -1966,14 +1966,28 @@ export class StoreMapCanvas {
     if (this._stage.isDragging()) {
       this._stage.stopDrag();
     }
-    // Cancel active shelf drag/transform without triggering an API update.
+    // Cancel active shelf/fixture drag or transform without triggering an API update.
     if (this._transformer.isTransforming()) {
       this._suppressNextTransformEnd = true;
       this._transformer.stopTransform();
     }
+    for (const transformer of [this._fixtureTransformer, this._storageTransformer]) {
+      if (transformer.isTransforming()) {
+        for (const node of transformer.nodes()) {
+          node.setAttr("suppressPinchCommit", true);
+        }
+        transformer.stopTransform();
+      }
+    }
     for (const group of this._shelfGroups.values()) {
       if (group.isDragging()) {
         this._suppressNextDragEnd = true;
+        group.stopDrag();
+      }
+    }
+    for (const group of this._fixtureGroups.values()) {
+      if (group.isDragging()) {
+        group.setAttr("suppressPinchCommit", true);
         group.stopDrag();
       }
     }
@@ -2040,7 +2054,9 @@ export class StoreMapCanvas {
         }
         this._recomputeLayout();
         this._drawGrid();
+        this._drawFixtures();
         this._drawShelves();
+        this._drawDimensions();
       });
     });
     this._resizeObserver.observe(this._container);

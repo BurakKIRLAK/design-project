@@ -96,7 +96,7 @@ function addSwingArcNodes({ group, fixture, clearance, widthPx, heightPx, ppm, p
     tipY = heightPx + radius;
     startAngle = isRightHinge ? Math.PI : Math.PI / 2;
     endAngle = isRightHinge ? Math.PI / 2 : 0;
-    anticlockwise = !isRightHinge;
+    anticlockwise = true;
   } else if (rotation === ROTATION_CONFIG.HALF_TURN_DEG) {
     radius = clearH;
     hingeX = isRightHinge ? widthPx : 0;
@@ -105,7 +105,7 @@ function addSwingArcNodes({ group, fixture, clearance, widthPx, heightPx, ppm, p
     tipY = -radius;
     startAngle = isRightHinge ? Math.PI : -Math.PI / 2;
     endAngle = isRightHinge ? -Math.PI / 2 : 0;
-    anticlockwise = isRightHinge;
+    anticlockwise = false;
   } else if (rotation === ROTATION_CONFIG.QUARTER_TURN_DEG) {
     radius = clearW;
     hingeX = 0;
@@ -336,6 +336,12 @@ export function createFixtureGroup({
     onDragPreview(null);
     group.setAttr("isLiveInvalid", false);
     const prevRect = group.getAttr("fixtureRect");
+    if (group.getAttr("suppressPinchCommit")) {
+      group.setAttr("suppressPinchCommit", false);
+      group.position({ x: prevRect.x * ppm, y: prevRect.y * ppm });
+      syncFixtureGroupStyle({ group, fixture, theme });
+      return;
+    }
     const step = getSnapStep();
     const nextX = clamp(snapToGrid(group.x() / ppm, step), 0, Math.max(0, store.width - prevRect.width));
     const nextY = clamp(snapToGrid(group.y() / ppm, step), 0, Math.max(0, store.height - prevRect.height));
@@ -356,6 +362,15 @@ export function createFixtureGroup({
     group.setAttr("isLiveInvalid", false);
     const body = group.findOne(".fixture-body");
     const prevRect = group.getAttr("fixtureRect");
+    if (group.getAttr("suppressPinchCommit")) {
+      group.setAttr("suppressPinchCommit", false);
+      group.scale({ x: 1, y: 1 });
+      if (prevRect) {
+        group.position({ x: prevRect.x * ppm, y: prevRect.y * ppm });
+      }
+      syncFixtureGroupStyle({ group, fixture, theme });
+      return;
+    }
     if (!body || !prevRect) {
       return;
     }

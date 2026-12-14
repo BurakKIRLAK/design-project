@@ -971,8 +971,12 @@ function syncStoreDataToCanvas() {
   if (mapCanvas) {
     mapCanvas.refreshStore(active);
     mapCanvas.setEditMode(state.isEditMode);
-    if (state.selectedShelfNumber !== null) {
+    if (state.selectedShelfNumbers.length > 1) {
+      mapCanvas.selectShelves(state.selectedShelfNumbers);
+    } else if (state.selectedShelfNumber !== null) {
       mapCanvas.selectShelf(state.selectedShelfNumber);
+    } else if (state.selectedFixtureId !== null) {
+      mapCanvas.selectFixture(state.selectedFixtureId);
     }
   }
   renderStoreSwitcher();
@@ -1919,6 +1923,13 @@ async function handleDuplicateShelfClick() {
     getEl("add-shelf-label").value = nextLabel;
     getEl("add-shelf-shape").value = shelf.shape || SHELF_SHAPES.RECTANGLE;
     getEl("add-shelf-rotation").value = String(shelf.rotation ?? 0);
+    getEl("add-shelf-type").value = shelf.shelf_type || SHELF_TYPES.STANDARD;
+    getEl("add-shelf-icon").value = shelf.icon || SHELF_ICONS.BOX;
+    renderColorSwatches(
+      "add-shelf-color-swatches",
+      "add-shelf-color",
+      shelf.color || SHELF_COLORS.EMERALD,
+    );
     getEl("add-shelf-w").value = String(shelf.width);
     getEl("add-shelf-h").value = String(shelf.height);
     openModal("modal-add-shelf");
@@ -2497,7 +2508,8 @@ function handleNudgeKey(evt) {
   if (
     !state.isEditMode ||
     state.isActionLocked ||
-    state.selectedShelfNumber === null
+    state.selectedShelfNumber === null ||
+    state.selectedShelfNumbers.length !== 1
   ) {
     return false;
   }
@@ -2581,8 +2593,9 @@ function handleNudgeKey(evt) {
           height: shelf.height,
         },
       });
-      applyDemoStatusFromPayload(updated);
+      applyShelfResponse(shelf, updated);
       recordLayoutUndo(targetStoreId, targetShelfNumber, origin);
+      renderInspector();
       triggerHaptic();
     } catch (saveErr) {
       Object.assign(shelf, {
@@ -2623,6 +2636,7 @@ async function executeShelfDelete(store, shelfNumber, force) {
         (item) => item.shelf_number !== shelfNumber,
       );
       state.selectedShelfNumber = null;
+      state.selectedShelfNumbers = [];
       state.selectedProductId = null;
       clearLayoutUndoIfStale(store.supermarket_id, shelfNumber);
       syncStoreDataToCanvas();
@@ -3049,7 +3063,11 @@ function bindGlobalEvents() {
         searchController.hideResults();
         return;
       }
-      if (state.selectedShelfNumber !== null) {
+      if (
+        state.selectedShelfNumber !== null ||
+        state.selectedShelfNumbers.length > 0 ||
+        state.selectedFixtureId !== null
+      ) {
         selectShelfOnMap(null);
       }
       return;
@@ -3074,14 +3092,17 @@ function bindGlobalEvents() {
       return;
     }
 
-    if (
-      evt.key === "Delete" &&
-      state.isEditMode &&
-      state.selectedShelfNumber !== null
-    ) {
-      evt.preventDefault();
-      handleDeleteShelfClick();
-      return;
+    if (evt.key === "Delete" && state.isEditMode) {
+      if (state.selectedShelfNumber !== null && state.selectedShelfNumbers.length <= 1) {
+        evt.preventDefault();
+        handleDeleteShelfClick();
+        return;
+      }
+      if (state.selectedFixtureId !== null) {
+        evt.preventDefault();
+        handleDeleteFixtureClick();
+        return;
+      }
     }
 
     if (handleNudgeKey(evt)) {

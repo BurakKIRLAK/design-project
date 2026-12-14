@@ -739,10 +739,16 @@ a.btn {
 }
 
 .shelf-inspector {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-drawer);
   width: var(--inspector-width);
-  flex-shrink: 0;
+  max-width: 100%;
   background: var(--bg-surface);
   border-left: var(--border-w) solid var(--border-color);
+  box-shadow: var(--shadow-lg);
   padding: var(--space-3);
   overflow-y: auto;
   display: flex;
@@ -1198,6 +1204,7 @@ a.btn {
 
   .shelf-inspector {
     position: absolute;
+    top: auto;
     left: 0;
     right: 0;
     bottom: 0;
