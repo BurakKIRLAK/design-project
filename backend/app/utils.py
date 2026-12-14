@@ -1,0 +1,149 @@
+"""Shared validation and formatting helpers."""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+from datetime import date, datetime
+
+from app.constants import (
+	BARCODE_PATTERN,
+	DATE_FORMAT,
+	ERR_INVALID_BARCODE,
+	ERR_INVALID_DATE,
+	ERR_INVALID_GRID_STEP,
+	ERR_INVALID_TYPE,
+	ERR_NUMBER_RANGE,
+	ERR_REQUIRED_TEXT,
+	ERR_TEXT_LENGTH,
+	GRID_SNAP_STEP_M,
+	ISO_DATE_PATTERN,
+	MAX_BARCODE_LENGTH,
+	MIN_BARCODE_LENGTH,
+)
+from app.exceptions import ValidationError
+
+_ISO_DATE_REGEX = re.compile(ISO_DATE_PATTERN)
+_BARCODE_REGEX = re.compile(BARCODE_PATTERN)
+
+
+@dataclass(frozen=True)
+class TextLimits:
+	"""Length bounds for text validation."""
+
+	min_length: int
+	max_length: int
+
+
+@dataclass(frozen=True)
+class NumericBounds:
+	"""Inclusive range for numeric validation."""
+
+	min_value: float
+	max_value: float
+
+
+def validate_text(value: object, field_name: str, limits: TextLimits) -> str:
+	"""Validate stripped string within length bounds."""
+	if not isinstance(value, str):
+		raise ValidationError(ERR_INVALID_TYPE.format(field=field_name, expected="string"))
+
+	cleaned = value.strip()
+	if not cleaned:
+		raise ValidationError(ERR_REQUIRED_TEXT.format(field=field_name))
+
+	if not (limits.min_length <= len(cleaned) <= limits.max_length):
+		raise ValidationError(
+			ERR_TEXT_LENGTH.format(
+				field=field_name,
+				min_len=limits.min_length,
+				max_len=limits.max_length,
+			)
+		)
+	return cleaned
+
+
+def validate_number_in_range(value: object, field_name: str, bounds: NumericBounds) -> float:
+	"""Validate finite number inside inclusive bounds."""
+	# Reject bool since bool subclasses int.
+	if isinstance(value, bool) or not isinstance(value, (int, float)):
+		raise ValidationError(ERR_INVALID_TYPE.format(field=field_name, expected="number"))
+
+	number = float(value)
+	if math.isnan(number) or math.isinf(number):
+		raise ValidationError(ERR_INVALID_TYPE.format(field=field_name, expected="finite number"))
+
+	if not (bounds.min_value <= number <= bounds.max_value):
+		raise ValidationError(
+			ERR_NUMBER_RANGE.format(
+				field=field_name,
+				min_val=bounds.min_value,
+				max_val=bounds.max_value,
+			)
+		)
+	return number
+
+
+def validate_int_in_range(value: object, field_name: str, bounds: NumericBounds) -> int:
+	"""Validate integer inside inclusive bounds."""
+	# Reject bool since bool subclasses int.
+	if isinstance(value, bool) or not isinstance(value, int):
+		raise ValidationError(ERR_INVALID_TYPE.format(field=field_name, expected="integer"))
+
+	if not (bounds.min_value <= value <= bounds.max_value):
+		raise ValidationError(
+			ERR_NUMBER_RANGE.format(
+				field=field_name,
+				min_val=int(bounds.min_value),
+				max_val=int(bounds.max_value),
+			)
+		)
+	return value
+
+
+def parse_iso_date(raw_date: object) -> date:
+	"""Parse strict YYYY-MM-DD string or date."""
+	if isinstance(raw_date, datetime):
+		raise ValidationError(ERR_INVALID_DATE.format(value=str(raw_date)))
+	if isinstance(raw_date, date):
+		return raw_date
+	if not isinstance(raw_date, str):
+		raise ValidationError(ERR_INVALID_TYPE.format(field="expiration_date", expected="date string"))
+
+	cleaned = raw_date.strip()
+	if not _ISO_DATE_REGEX.match(cleaned):
+		raise ValidationError(ERR_INVALID_DATE.format(value=cleaned))
+
+	try:
+		return datetime.strptime(cleaned, DATE_FORMAT).date()
+	except ValueError as err:
+		raise ValidationError(ERR_INVALID_DATE.format(value=cleaned)) from err
+
+
+def format_iso_date(target_date: date) -> str:
+	"""Format date object as YYYY-MM-DD."""
+	if isinstance(target_date, datetime) or not isinstance(target_date, date):
+		raise ValidationError(ERR_INVALID_TYPE.format(field="date", expected="date"))
+	return target_date.strftime(DATE_FORMAT)
+
+
+def normalize_barcode(raw_barcode: object) -> str:
+	"""Strip whitespace and validate numeric barcode."""
+	if not isinstance(raw_barcode, str):
+		raise ValidationError(ERR_INVALID_TYPE.format(field="barcode", expected="string"))
+
+	cleaned = raw_barcode.strip()
+	if not _BARCODE_REGEX.match(cleaned) or not (
+		MIN_BARCODE_LENGTH <= len(cleaned) <= MAX_BARCODE_LENGTH
+	):
+		raise ValidationError(ERR_INVALID_BARCODE.format(value=cleaned))
+	return cleaned
+
+
+def snap_to_grid(value: float, step: float = GRID_SNAP_STEP_M) -> float:
+	"""Round coordinate to nearest grid step."""
+	if step <= 0:
+		raise ValidationError(ERR_INVALID_GRID_STEP)
+	# Round to 6 decimals to avoid binary float drift.
+	return round(round(value / step) * step, 6)

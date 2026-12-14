@@ -1,0 +1,13 @@
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["backend"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "backend"
+strict = true

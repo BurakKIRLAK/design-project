@@ -1,0 +1,67 @@
+"""Unit tests for Shelf model."""
+
+from __future__ import annotations
+
+import unittest
+
+from app.constants import (
+	MAX_SHELF_HEIGHT_M,
+	MAX_SHELF_WIDTH_M,
+	MIN_SHELF_HEIGHT_M,
+	MIN_SHELF_WIDTH_M,
+)
+from app.exceptions import DuplicateBarcodeError, ItemNotFoundError, ValidationError
+from app.models import FloorRect, Shelf, ShelfSpec
+from tests.helpers import make_product, make_shelf
+
+
+class TestShelf(unittest.TestCase):
+	def test_shelf_size_limits(self) -> None:
+		min_shelf = make_shelf(rect=FloorRect(0.0, 0.0, MIN_SHELF_WIDTH_M, MIN_SHELF_HEIGHT_M))
+		max_shelf = make_shelf(rect=FloorRect(0.0, 0.0, MAX_SHELF_WIDTH_M, MAX_SHELF_HEIGHT_M))
+		self.assertEqual(min_shelf.width, MIN_SHELF_WIDTH_M)
+		self.assertEqual(max_shelf.height, MAX_SHELF_HEIGHT_M)
+
+		invalid_rects = [
+			(0.0, 0.0, MIN_SHELF_WIDTH_M - 0.1, 1.0),
+			(0.0, 0.0, MAX_SHELF_WIDTH_M + 0.1, 1.0),
+			(0.0, 0.0, 1.0, MIN_SHELF_HEIGHT_M - 0.1),
+			(0.0, 0.0, 1.0, MAX_SHELF_HEIGHT_M + 0.1),
+			(-0.5, 0.0, 1.0, 1.0),
+			(0.0, -0.5, 1.0, 1.0),
+		]
+		for x, y, width, height in invalid_rects:
+			with self.subTest(x=x, y=y, width=width, height=height):
+				with self.assertRaises(ValidationError):
+					Shelf(ShelfSpec(1, "A1", FloorRect(x, y, width, height)))
+
+	def test_shelf_overlap_and_touching_edges(self) -> None:
+		base_shelf = make_shelf(1, FloorRect(2.0, 2.0, 2.0, 2.0))
+		touching_right = make_shelf(2, FloorRect(4.0, 2.0, 2.0, 2.0))
+		touching_bottom = make_shelf(3, FloorRect(2.0, 4.0, 2.0, 2.0))
+		overlapping = make_shelf(4, FloorRect(3.5, 3.5, 2.0, 2.0))
+
+		self.assertFalse(base_shelf.overlaps_with(touching_right))
+		self.assertFalse(base_shelf.overlaps_with(touching_bottom))
+		self.assertTrue(base_shelf.overlaps_with(overlapping))
+
+	def test_shelf_product_operations(self) -> None:
+		shelf = make_shelf(1)
+		product = make_product(product_id="p1", barcode="12345678", shelf_number=1)
+		shelf.add_product(product)
+
+		self.assertTrue(shelf.has_products())
+		self.assertTrue(shelf.has_barcode("12345678"))
+
+		with self.assertRaises(DuplicateBarcodeError):
+			shelf.add_product(make_product(product_id="p2", barcode="12345678", shelf_number=1))
+
+		with self.assertRaises(ValidationError):
+			shelf.add_product(make_product(product_id="p3", barcode="87654321", shelf_number=2))
+
+		removed = shelf.remove_product_by_id("p1")
+		self.assertEqual(removed.product_id, "p1")
+		self.assertFalse(shelf.has_products())
+
+		with self.assertRaises(ItemNotFoundError):
+			shelf.remove_product_by_id("missing")

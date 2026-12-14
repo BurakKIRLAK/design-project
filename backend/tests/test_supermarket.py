@@ -1,0 +1,109 @@
+"""Unit tests for Supermarket model."""
+
+from __future__ import annotations
+
+import unittest
+
+from app.constants import (
+	MAX_STORE_HEIGHT_M,
+	MAX_STORE_WIDTH_M,
+	MIN_STORE_HEIGHT_M,
+	MIN_STORE_WIDTH_M,
+)
+from app.exceptions import (
+	BoundaryError,
+	DuplicateBarcodeError,
+	DuplicateShelfError,
+	ItemNotFoundError,
+	OverlapError,
+	ShelfNotEmptyError,
+	ValidationError,
+)
+from app.models import Dimensions, FloorRect, Supermarket, SupermarketSpec
+from tests.helpers import make_product, make_shelf, make_supermarket
+
+
+class TestSupermarket(unittest.TestCase):
+	def test_store_size_limits(self) -> None:
+		min_store = make_supermarket(width=MIN_STORE_WIDTH_M, height=MIN_STORE_HEIGHT_M)
+		max_store = make_supermarket(width=MAX_STORE_WIDTH_M, height=MAX_STORE_HEIGHT_M)
+		self.assertEqual(min_store.width, MIN_STORE_WIDTH_M)
+		self.assertEqual(max_store.height, MAX_STORE_HEIGHT_M)
+
+		invalid_sizes = [
+			(MIN_STORE_WIDTH_M - 0.5, 10.0),
+			(MAX_STORE_WIDTH_M + 1.0, 10.0),
+			(10.0, MIN_STORE_HEIGHT_M - 0.5),
+			(10.0, MAX_STORE_HEIGHT_M + 1.0),
+		]
+		for width, height in invalid_sizes:
+			with self.subTest(width=width, height=height):
+				with self.assertRaises(ValidationError):
+					Supermarket(SupermarketSpec("s1", "Store", "City", Dimensions(width, height)))
+
+	def test_shelf_boundary_and_overlap_rules(self) -> None:
+		store = make_supermarket(width=10.0, height=10.0)
+		store.add_shelf(make_shelf(1, FloorRect(0.0, 0.0, 5.0, 2.0)))
+		store.add_shelf(make_shelf(2, FloorRect(5.0, 0.0, 5.0, 2.0)))
+
+		overflow_cases = [
+			FloorRect(8.5, 0.0, 2.0, 2.0),
+			FloorRect(0.0, 9.0, 2.0, 2.0),
+		]
+		for index, bad_rect in enumerate(overflow_cases, start=10):
+			with self.subTest(bad_rect=bad_rect):
+				with self.assertRaises(BoundaryError):
+					store.add_shelf(make_shelf(index, bad_rect))
+
+		with self.assertRaises(OverlapError):
+			store.add_shelf(make_shelf(3, FloorRect(4.0, 1.0, 2.0, 2.0)))
+
+		with self.assertRaises(DuplicateShelfError):
+			store.add_shelf(make_shelf(1, FloorRect(0.0, 5.0, 2.0, 2.0)))
+
+	def test_update_shelf_rect_and_store_shrink_guard(self) -> None:
+		store = make_supermarket(width=10.0, height=10.0)
+		store.add_shelf(make_shelf(1, FloorRect(0.0, 0.0, 2.0, 2.0)))
+		store.add_shelf(make_shelf(2, FloorRect(6.0, 6.0, 2.0, 2.0)))
+
+		with self.assertRaises(OverlapError):
+			store.update_shelf_rect(1, FloorRect(5.0, 5.0, 2.0, 2.0))
+		self.assertEqual(store.get_shelf(1).rect, FloorRect(0.0, 0.0, 2.0, 2.0))
+
+		with self.assertRaises(BoundaryError):
+			store.size = Dimensions(7.0, 10.0)
+
+		store.update_shelf_rect(2, FloorRect(2.0, 0.0, 2.0, 2.0))
+		self.assertEqual(store.get_shelf(2).x, 2.0)
+
+	def test_barcode_uniqueness_per_supermarket_and_get_all_products(self) -> None:
+		store_a = make_supermarket(supermarket_id="store-a")
+		store_b = make_supermarket(supermarket_id="store-b")
+
+		store_a.add_shelf(make_shelf(1, FloorRect(0.0, 0.0, 2.0, 1.0)))
+		store_a.add_shelf(make_shelf(2, FloorRect(3.0, 0.0, 2.0, 1.0)))
+		store_b.add_shelf(make_shelf(1, FloorRect(0.0, 0.0, 2.0, 1.0)))
+
+		store_a.add_product(make_product("p1", barcode="869000000001", shelf_number=1))
+		store_a.add_product(make_product("p2", barcode="869000000002", shelf_number=2))
+		store_b.add_product(make_product("p3", barcode="869000000001", shelf_number=1))
+
+		with self.assertRaises(DuplicateBarcodeError):
+			store_a.add_product(make_product("p4", barcode="869000000001", shelf_number=2))
+
+		self.assertEqual(len(store_a.get_all_products()), 2)
+		self.assertIsNotNone(store_a.find_product_by_barcode("869000000002"))
+		self.assertIsNone(store_a.find_product_by_barcode("99999999"))
+
+	def test_remove_non_empty_shelf_requires_force(self) -> None:
+		store = make_supermarket()
+		store.add_shelf(make_shelf(1))
+		store.add_product(make_product(shelf_number=1))
+
+		with self.assertRaises(ShelfNotEmptyError):
+			store.remove_shelf(1)
+
+		removed = store.remove_shelf(1, force=True)
+		self.assertEqual(removed.shelf_number, 1)
+		with self.assertRaises(ItemNotFoundError):
+			store.get_shelf(1)

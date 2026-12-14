@@ -1,0 +1,1 @@
+"""Core supermarket domain package."""
