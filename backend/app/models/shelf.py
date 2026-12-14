@@ -5,8 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.constants import (
+    DEFAULT_SHELF_COLOR,
+    DEFAULT_SHELF_ICON,
     DEFAULT_SHELF_ROTATION,
     DEFAULT_SHELF_SHAPE,
+    DEFAULT_SHELF_TYPE,
     ERR_DUPLICATE_BARCODE,
     ERR_INVALID_TYPE,
     ERR_ITEM_NOT_FOUND,
@@ -25,9 +28,12 @@ from app.utils import (
     NumericBounds,
     TextLimits,
     validate_number_in_range,
+    validate_shelf_color,
+    validate_shelf_icon,
     validate_shelf_number,
     validate_shelf_rotation,
     validate_shelf_shape,
+    validate_shelf_type,
     validate_text,
 )
 
@@ -41,6 +47,9 @@ class ShelfSpec:
     rect: FloorRect
     shape: str = DEFAULT_SHELF_SHAPE
     rotation: int = DEFAULT_SHELF_ROTATION
+    shelf_type: str = DEFAULT_SHELF_TYPE
+    color: str = DEFAULT_SHELF_COLOR
+    icon: str = DEFAULT_SHELF_ICON
 
 
 class Shelf:
@@ -56,6 +65,9 @@ class Shelf:
         self._rect = self._validate_rect(spec.rect)
         self._shape = validate_shelf_shape(spec.shape)
         self._rotation = validate_shelf_rotation(spec.rotation)
+        self._shelf_type = validate_shelf_type(spec.shelf_type)
+        self._color = validate_shelf_color(spec.color)
+        self._icon = validate_shelf_icon(spec.icon)
         self._products: list[Product] = []
 
     @property
@@ -122,6 +134,36 @@ class Shelf:
     def rotation(self, value: int) -> None:
         """Update validated shelf rotation."""
         self._rotation = validate_shelf_rotation(value)
+
+    @property
+    def shelf_type(self) -> str:
+        """Return shelf type."""
+        return self._shelf_type
+
+    @shelf_type.setter
+    def shelf_type(self, value: str) -> None:
+        """Update validated shelf type."""
+        self._shelf_type = validate_shelf_type(value)
+
+    @property
+    def color(self) -> str:
+        """Return shelf color preset."""
+        return self._color
+
+    @color.setter
+    def color(self, value: str) -> None:
+        """Update validated shelf color preset."""
+        self._color = validate_shelf_color(value)
+
+    @property
+    def icon(self) -> str:
+        """Return shelf icon preset."""
+        return self._icon
+
+    @icon.setter
+    def icon(self, value: str) -> None:
+        """Update validated shelf icon preset."""
+        self._icon = validate_shelf_icon(value)
 
     @property
     def products(self) -> tuple[Product, ...]:

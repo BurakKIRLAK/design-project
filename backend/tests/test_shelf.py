@@ -6,8 +6,11 @@ import unittest
 from typing import Any
 
 from app.constants import (
+    DEFAULT_SHELF_COLOR,
+    DEFAULT_SHELF_ICON,
     DEFAULT_SHELF_ROTATION,
     DEFAULT_SHELF_SHAPE,
+    DEFAULT_SHELF_TYPE,
     MAX_LABEL_LENGTH,
     MAX_SHELF_HEIGHT_M,
     MAX_SHELF_NUMBER,
@@ -15,8 +18,11 @@ from app.constants import (
     MIN_SHELF_HEIGHT_M,
     MIN_SHELF_NUMBER,
     MIN_SHELF_WIDTH_M,
+    VALID_SHELF_COLORS,
+    VALID_SHELF_ICONS,
     VALID_SHELF_ROTATIONS,
     VALID_SHELF_SHAPES,
+    VALID_SHELF_TYPES,
 )
 from app.exceptions import DuplicateBarcodeError, ItemNotFoundError, ValidationError
 from app.models import FloorRect, Shelf, ShelfSpec
@@ -136,3 +142,33 @@ class TestShelf(unittest.TestCase):
         for bad_rot in bad_rotations:
             with self.subTest(bad_rot=bad_rot), self.assertRaises(ValidationError):
                 make_shelf(1, rotation=bad_rot)
+
+    def test_shelf_type_color_icon_validation(self) -> None:
+        shelf = make_shelf(1)
+        self.assertEqual(shelf.shelf_type, DEFAULT_SHELF_TYPE)
+        self.assertEqual(shelf.color, DEFAULT_SHELF_COLOR)
+        self.assertEqual(shelf.icon, DEFAULT_SHELF_ICON)
+
+        for shelf_type in VALID_SHELF_TYPES:
+            for color in VALID_SHELF_COLORS:
+                for icon in VALID_SHELF_ICONS:
+                    with self.subTest(shelf_type=shelf_type, color=color, icon=icon):
+                        styled = make_shelf(1, shelf_type=shelf_type, color=color, icon=icon)
+                        self.assertEqual(styled.shelf_type, shelf_type)
+                        self.assertEqual(styled.color, color)
+                        self.assertEqual(styled.icon, icon)
+
+        missing: Any = None
+        for bad_color in ("yellow", "red", "amber", "crimson", "orange", "", missing):
+            with self.subTest(bad_color=bad_color), self.assertRaises(ValidationError):
+                make_shelf(1, color=bad_color)
+            with self.subTest(setter_color=bad_color), self.assertRaises(ValidationError):
+                shelf.color = bad_color
+
+        for bad_type in ("freezer_unknown", "", missing):
+            with self.subTest(bad_type=bad_type), self.assertRaises(ValidationError):
+                make_shelf(1, shelf_type=bad_type)
+
+        for bad_icon in ("flame", "", missing):
+            with self.subTest(bad_icon=bad_icon), self.assertRaises(ValidationError):
+                make_shelf(1, icon=bad_icon)

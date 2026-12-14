@@ -281,3 +281,58 @@ export function searchProducts(supermarketId, queryText, { signal } = {}) {
     { signal }
   );
 }
+
+/** Move or rotate multiple shelves atomically. */
+export function batchUpdateShelves(supermarketId, shelves) {
+  return apiRequest(`/stores/${encodeURIComponent(supermarketId)}/shelves/batch-layout`, {
+    method: "PATCH",
+    body: { shelves },
+  });
+}
+
+/** Clone store layout and optional products. */
+export function cloneStore(supermarketId, payload) {
+  return apiRequest(`/stores/${encodeURIComponent(supermarketId)}/clone`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+/** Add architectural fixture to store. */
+export function addFixture(supermarketId, payload) {
+  return apiRequest(`/stores/${encodeURIComponent(supermarketId)}/fixtures`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+/** Update architectural fixture properties. */
+export function updateFixture(supermarketId, fixtureId, payload) {
+  return apiRequest(
+    `/stores/${encodeURIComponent(supermarketId)}/fixtures/${encodeURIComponent(fixtureId)}`,
+    { method: "PATCH", body: payload }
+  );
+}
+
+/** Delete architectural fixture from store. */
+export function deleteFixture(supermarketId, fixtureId) {
+  return apiRequest(
+    `/stores/${encodeURIComponent(supermarketId)}/fixtures/${encodeURIComponent(fixtureId)}`,
+    { method: "DELETE" }
+  );
+}
+
+/** List saved shelf templates for active actor. */
+export function listTemplates() {
+  return apiRequest("/templates");
+}
+
+/** Create reusable shelf template. */
+export function createTemplate(payload) {
+  return apiRequest("/templates", { method: "POST", body: payload });
+}
+
+/** Delete shelf template by ID. */
+export function deleteTemplate(templateId) {
+  return apiRequest(`/templates/${encodeURIComponent(templateId)}`, { method: "DELETE" });
+}

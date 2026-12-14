@@ -7,6 +7,9 @@ INSERT INTO shelves (
     width,
     height,
     shape,
-    rotation
+    rotation,
+    shelf_type,
+    color,
+    icon
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);

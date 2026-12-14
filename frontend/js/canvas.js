@@ -6,17 +6,24 @@ import {
   FLOAT_TOLERANCE,
   ROTATION_CONFIG,
   RUNTIME_CONFIG,
+  SHELF_COLORS,
+  SHELF_ICON_SYMBOLS,
   SHELF_SHAPES,
   THEME_MODES,
+  getShelfStyleColors,
   getThemeColors,
 } from "./constants.js";
+import { createFixtureGroup, syncFixtureGroupStyle } from "./fixtures.js";
 import {
   clamp,
   getProductExpiryInfo,
   getShelfExpiryStatus,
+  isSolidFixture,
+  rectsOverlap,
   snapToGrid,
   validateShelfInStore,
 } from "./helpers.js";
+import { computeAisleDimensions } from "./layout.js";
 
 function getTouchDistance(touchA, touchB) {
   return Math.hypot(touchB.clientX - touchA.clientX, touchB.clientY - touchA.clientY);
@@ -38,8 +45,11 @@ export class StoreMapCanvas {
     this._container = container;
     this._theme = callbacks.theme || THEME_MODES.LIGHT;
     this._onSelectShelf = callbacks.onSelectShelf || (() => {});
+    this._onSelectShelves = callbacks.onSelectShelves || (() => {});
+    this._onSelectFixture = callbacks.onSelectFixture || (() => {});
     this._onOpenShelfProducts = callbacks.onOpenShelfProducts || (() => {});
     this._onCommitShelfRect = callbacks.onCommitShelfRect || (() => {});
+    this._onCommitFixtureRect = callbacks.onCommitFixtureRect || (() => {});
     this._onDragPreview = callbacks.onDragPreview || (() => {});
 
     window.Konva.pixelRatio = Math.min(
@@ -51,12 +61,19 @@ export class StoreMapCanvas {
     this._store = null;
     this._isEditMode = false;
     this._snapToGrid = true;
+    this._isMultiSelectMode = false;
+    this._showDimensions = false;
     this._selectedShelfNumber = null;
+    this._selectedShelfNumbers = new Set();
+    this._selectedFixtureId = null;
     this._savingShelves = new Set();
+    this._savingFixtures = new Set();
     this._highlightedShelves = new Set();
     this._liveInvalidShelf = null;
     this._shelfGroups = new Map();
     this._shelfNodes = new Map();
+    this._fixtureGroups = new Map();
+    this._boxSelectStart = null;
     this._pixelsPerMeter = CANVAS_CONFIG.DEFAULT_PIXELS_PER_METER;
     this._layerOffset = { x: 0, y: 0 };
     this._lastGridKey = null;
@@ -81,10 +98,14 @@ export class StoreMapCanvas {
 
     const colors = getThemeColors(this._theme);
 
-    // Separate non-interactive grid and guide layers for fast pan/drag on mobile.
+    // Layer stack keeps storage_zone below shelves, solid fixtures above, and dims non-interactive.
     this._gridLayer = new window.Konva.Layer({ listening: false });
+    this._storageLayer = new window.Konva.Layer();
     this._guideLayer = new window.Konva.Layer({ listening: false });
     this._shelvesLayer = new window.Konva.Layer();
+    this._fixturesLayer = new window.Konva.Layer();
+    this._dimensionsLayer = new window.Konva.Layer({ listening: false });
+
     this._transformer = new window.Konva.Transformer({
       rotateEnabled: false,
       keepRatio: false,
@@ -95,11 +116,46 @@ export class StoreMapCanvas {
       anchorSize: CANVAS_CONFIG.ANCHOR_SIZE_PX,
       boundBoxFunc: (oldBox, newBox) => this._boundTransformBox(oldBox, newBox),
     });
+    this._fixtureTransformer = new window.Konva.Transformer({
+      rotateEnabled: false,
+      keepRatio: false,
+      ignoreStroke: true,
+      borderStroke: colors.fixtureSelectedStroke,
+      anchorStroke: colors.fixtureSelectedStroke,
+      anchorFill: colors.gridBg,
+      anchorSize: CANVAS_CONFIG.ANCHOR_SIZE_PX,
+      boundBoxFunc: (oldBox, newBox) => this._boundTransformBox(oldBox, newBox, true),
+    });
+    this._storageTransformer = new window.Konva.Transformer({
+      rotateEnabled: false,
+      keepRatio: false,
+      ignoreStroke: true,
+      borderStroke: colors.fixtureSelectedStroke,
+      anchorStroke: colors.fixtureSelectedStroke,
+      anchorFill: colors.gridBg,
+      anchorSize: CANVAS_CONFIG.ANCHOR_SIZE_PX,
+      boundBoxFunc: (oldBox, newBox) => this._boundTransformBox(oldBox, newBox, true),
+    });
+    this._selectionBoxNode = new window.Konva.Rect({
+      visible: false,
+      fill: colors.selectionBoxFill,
+      stroke: colors.selectionBoxStroke,
+      strokeWidth: 1.5,
+      dash: CANVAS_CONFIG.SELECTION_BOX_DASH,
+      listening: false,
+    });
 
+    this._storageLayer.add(this._storageTransformer);
     this._shelvesLayer.add(this._transformer);
+    this._shelvesLayer.add(this._selectionBoxNode);
+    this._fixturesLayer.add(this._fixtureTransformer);
+
     this._stage.add(this._gridLayer);
+    this._stage.add(this._storageLayer);
     this._stage.add(this._guideLayer);
     this._stage.add(this._shelvesLayer);
+    this._stage.add(this._fixturesLayer);
+    this._stage.add(this._dimensionsLayer);
 
     this._bindStageEvents();
     this._bindResizeObserver();
@@ -112,10 +168,20 @@ export class StoreMapCanvas {
     this._transformer.borderStroke(colors.shelfSelectedStroke);
     this._transformer.anchorStroke(colors.shelfSelectedStroke);
     this._transformer.anchorFill(colors.gridBg);
+    this._fixtureTransformer.borderStroke(colors.fixtureSelectedStroke);
+    this._fixtureTransformer.anchorStroke(colors.fixtureSelectedStroke);
+    this._fixtureTransformer.anchorFill(colors.gridBg);
+    this._storageTransformer.borderStroke(colors.fixtureSelectedStroke);
+    this._storageTransformer.anchorStroke(colors.fixtureSelectedStroke);
+    this._storageTransformer.anchorFill(colors.gridBg);
+    this._selectionBoxNode.fill(colors.selectionBoxFill);
+    this._selectionBoxNode.stroke(colors.selectionBoxStroke);
 
     this._lastGridKey = null;
     this._drawGrid();
+    this._drawFixtures();
     this._drawShelves();
+    this._drawDimensions();
   }
 
   /** Toggle grid snapping precision. */
@@ -123,26 +189,49 @@ export class StoreMapCanvas {
     this._snapToGrid = Boolean(enabled);
   }
 
+  /** Toggle touch-friendly multi-select mode. */
+  setMultiSelectMode(enabled) {
+    this._isMultiSelectMode = Boolean(enabled);
+  }
+
+  /** Toggle vector aisle dimension lines overlay. */
+  setShowDimensions(enabled) {
+    this._showDimensions = Boolean(enabled);
+    this._drawDimensions();
+  }
+
+  /** Return current dimension lines toggle state. */
+  getShowDimensions() {
+    return this._showDimensions;
+  }
+
   /** Render supermarket floor and reset zoom. */
   setStore(store) {
     this._store = store;
     this._selectedShelfNumber = null;
+    this._selectedShelfNumbers.clear();
+    this._selectedFixtureId = null;
     this._savingShelves.clear();
+    this._savingFixtures.clear();
     this._highlightedShelves.clear();
     this._clearGuides();
     this._recomputeLayout();
     this._drawGrid();
+    this._drawFixtures();
     this._drawShelves();
+    this._drawDimensions();
     this.resetZoom();
   }
 
-  /** Redraw store shelves without resetting zoom. */
+  /** Redraw store shelves and fixtures without resetting zoom. */
   refreshStore(store) {
     this._store = store;
     this._clearGuides();
     this._recomputeLayout();
     this._drawGrid();
+    this._drawFixtures();
     this._drawShelves();
+    this._drawDimensions();
   }
 
   /** Toggle Edit Mode vs View Mode. */
@@ -151,12 +240,121 @@ export class StoreMapCanvas {
     this._syncEditCapabilities();
   }
 
-  /** Highlight selected shelf or clear selection. */
+  /** Highlight single selected shelf or clear selection. */
   selectShelf(shelfNumber) {
-    this._selectedShelfNumber = shelfNumber;
+    this._selectedFixtureId = null;
+    this._selectedShelfNumbers.clear();
+    if (shelfNumber !== null && shelfNumber !== undefined) {
+      this._selectedShelfNumbers.add(shelfNumber);
+      this._selectedShelfNumber = shelfNumber;
+    } else {
+      this._selectedShelfNumber = null;
+    }
     this._syncEditCapabilities();
     this._syncShelfStyles();
+    this._syncFixtureStyles();
+    this._drawDimensions();
     this._shelvesLayer.batchDraw();
+    this._fixturesLayer.batchDraw();
+    this._storageLayer.batchDraw();
+  }
+
+  /** Highlight multiple selected shelves. */
+  selectShelves(shelfNumbers) {
+    this._selectedFixtureId = null;
+    const cleaned = (shelfNumbers || []).filter((n) => n !== null && n !== undefined);
+    this._selectedShelfNumbers = new Set(cleaned);
+    this._selectedShelfNumber = cleaned.length > 0 ? cleaned[cleaned.length - 1] : null;
+    this._syncEditCapabilities();
+    this._syncShelfStyles();
+    this._syncFixtureStyles();
+    this._drawDimensions();
+    this._shelvesLayer.batchDraw();
+    this._fixturesLayer.batchDraw();
+    this._storageLayer.batchDraw();
+  }
+
+  /** Highlight selected architectural fixture. */
+  selectFixture(fixtureId) {
+    this._selectedShelfNumber = null;
+    this._selectedShelfNumbers.clear();
+    this._selectedFixtureId = fixtureId || null;
+    this._syncEditCapabilities();
+    this._syncShelfStyles();
+    this._syncFixtureStyles();
+    this._drawDimensions();
+    this._shelvesLayer.batchDraw();
+    this._fixturesLayer.batchDraw();
+    this._storageLayer.batchDraw();
+  }
+
+  /** Lock or unlock fixture while API save runs. */
+  setFixtureSaving(fixtureId, isSaving) {
+    if (isSaving) {
+      this._savingFixtures.add(fixtureId);
+    } else {
+      this._savingFixtures.delete(fixtureId);
+    }
+    this._syncEditCapabilities();
+    this._syncFixtureStyles();
+    this._fixturesLayer.batchDraw();
+    this._storageLayer.batchDraw();
+  }
+
+  /** Export clean floor canvas data URL hiding edit handles. */
+  async exportFloorDataUrl({ includeDimensions = false } = {}) {
+    const prevScale = { ...this._stage.scale() };
+    const prevPos = { ...this._stage.position() };
+    const prevDims = this._showDimensions;
+    const prevSelectedShelf = this._selectedShelfNumber;
+    const prevSelectedShelves = Array.from(this._selectedShelfNumbers);
+    const prevSelectedFixture = this._selectedFixtureId;
+    const prevHighlights = Array.from(this._highlightedShelves);
+
+    try {
+      this._transformer.nodes([]);
+      this._fixtureTransformer.nodes([]);
+      this._storageTransformer.nodes([]);
+      this._selectionBoxNode.visible(false);
+      this._guideLayer.visible(false);
+      this._highlightedShelves.clear();
+      this._selectedShelfNumber = null;
+      this._selectedShelfNumbers.clear();
+      this._selectedFixtureId = null;
+      this._syncShelfStyles();
+      this._syncFixtureStyles();
+      this._showDimensions = Boolean(includeDimensions);
+      this._drawDimensions();
+      this.resetZoom();
+      this._stage.draw();
+
+      const floorW = (this._store?.width || 10) * this._pixelsPerMeter + CANVAS_CONFIG.CANVAS_PADDING_PX * 2;
+      const floorH = (this._store?.height || 10) * this._pixelsPerMeter + CANVAS_CONFIG.CANVAS_PADDING_PX * 2;
+      const x = Math.max(0, this._layerOffset.x - CANVAS_CONFIG.CANVAS_PADDING_PX);
+      const y = Math.max(0, this._layerOffset.y - CANVAS_CONFIG.CANVAS_PADDING_PX);
+      return this._stage.toDataURL({
+        x,
+        y,
+        width: Math.min(this._stage.width() - x, floorW),
+        height: Math.min(this._stage.height() - y, floorH),
+        pixelRatio: CANVAS_CONFIG.EXPORT_PIXEL_RATIO,
+      });
+    } finally {
+      this._guideLayer.visible(true);
+      this._showDimensions = prevDims;
+      this._highlightedShelves = new Set(prevHighlights);
+      this._selectedShelfNumber = prevSelectedShelf;
+      this._selectedShelfNumbers = new Set(prevSelectedShelves);
+      this._selectedFixtureId = prevSelectedFixture;
+      this._stage.scale(prevScale);
+      this._stage.position(prevPos);
+      this._syncProductDotsLod();
+      this._syncEditCapabilities();
+      this._syncShelfStyles();
+      this._syncFixtureStyles();
+      this._drawDimensions();
+      this._stage.batchDraw();
+    }
   }
 
   /** Highlight shelves matching search results. */
@@ -264,8 +462,11 @@ export class StoreMapCanvas {
       y: (stageH - floorH) / CANVAS_CONFIG.CENTER_DIVISOR,
     };
     this._gridLayer.position(this._layerOffset);
+    this._storageLayer.position(this._layerOffset);
     this._guideLayer.position(this._layerOffset);
     this._shelvesLayer.position(this._layerOffset);
+    this._fixturesLayer.position(this._layerOffset);
+    this._dimensionsLayer.position(this._layerOffset);
   }
 
   _drawGrid() {
@@ -464,6 +665,119 @@ export class StoreMapCanvas {
     this._guideLayer.batchDraw();
   }
 
+  _drawFixtures() {
+    for (const group of this._fixtureGroups.values()) {
+      group.destroy();
+    }
+    this._fixtureGroups.clear();
+    this._fixtureTransformer.nodes([]);
+    this._storageTransformer.nodes([]);
+
+    if (!this._store) {
+      this._storageLayer.batchDraw();
+      this._fixturesLayer.batchDraw();
+      return;
+    }
+
+    for (const fixture of this._store.fixtures || []) {
+      const group = createFixtureGroup({
+        fixture,
+        store: this._store,
+        pixelsPerMeter: this._pixelsPerMeter,
+        theme: this._theme,
+        getSnapStep: () => this._getSnapStep(),
+        onSelect: (fixtureId) => this._onSelectFixture(fixtureId),
+        onCommitRect: (fixtureId, nextRect, prevRect) =>
+          this._onCommitFixtureRect(fixtureId, nextRect, prevRect),
+        onDragPreview: (preview) => this._onDragPreview(preview),
+      });
+      this._fixtureGroups.set(fixture.fixture_id, group);
+      if (isSolidFixture(fixture)) {
+        this._fixturesLayer.add(group);
+      } else {
+        this._storageLayer.add(group);
+      }
+    }
+
+    this._storageTransformer.moveToTop();
+    this._fixtureTransformer.moveToTop();
+    this._syncFixtureStyles();
+    this._storageLayer.batchDraw();
+    this._fixturesLayer.batchDraw();
+  }
+
+  _drawDimensions() {
+    this._dimensionsLayer.destroyChildren();
+    if (!this._store || !this._showDimensions) {
+      this._dimensionsLayer.batchDraw();
+      return;
+    }
+    const segments = computeAisleDimensions(
+      this._store,
+      Array.from(this._selectedShelfNumbers)
+    );
+    const colors = getThemeColors(this._theme);
+    const ppm = this._pixelsPerMeter;
+    const unit = RUNTIME_CONFIG.coordinate_unit;
+    const tick = CANVAS_CONFIG.DIM_TICK_HALF_PX;
+
+    for (const seg of segments) {
+      const x1 = seg.x1 * ppm;
+      const y1 = seg.y1 * ppm;
+      const x2 = seg.x2 * ppm;
+      const y2 = seg.y2 * ppm;
+      const isHoriz = Math.abs(y1 - y2) < FLOAT_TOLERANCE;
+
+      this._dimensionsLayer.add(
+        new window.Konva.Line({
+          points: [x1, y1, x2, y2],
+          stroke: colors.dimLineStroke,
+          strokeWidth: CANVAS_CONFIG.DIM_LINE_STROKE_WIDTH_PX,
+        }),
+        new window.Konva.Line({
+          points: isHoriz ? [x1, y1 - tick, x1, y1 + tick] : [x1 - tick, y1, x1 + tick, y1],
+          stroke: colors.dimLineStroke,
+          strokeWidth: CANVAS_CONFIG.DIM_LINE_STROKE_WIDTH_PX,
+        }),
+        new window.Konva.Line({
+          points: isHoriz ? [x2, y2 - tick, x2, y2 + tick] : [x2 - tick, y2, x2 + tick, y2],
+          stroke: colors.dimLineStroke,
+          strokeWidth: CANVAS_CONFIG.DIM_LINE_STROKE_WIDTH_PX,
+        })
+      );
+
+      const textLabel = `${seg.meters}${unit}`;
+      const pillW = textLabel.length * 6 + CANVAS_CONFIG.DIM_LABEL_PAD_X * 2;
+      const pillH = CANVAS_CONFIG.DIM_FONT_SIZE_PX + CANVAS_CONFIG.DIM_LABEL_PAD_Y * 2;
+      const midX = (x1 + x2) / 2;
+      const midY = (y1 + y2) / 2;
+
+      this._dimensionsLayer.add(
+        new window.Konva.Rect({
+          x: midX - pillW / 2,
+          y: midY - pillH / 2,
+          width: pillW,
+          height: pillH,
+          fill: colors.dimLineTextBg,
+          cornerRadius: 3,
+        }),
+        new window.Konva.Text({
+          x: midX - pillW / 2,
+          y: midY - pillH / 2,
+          width: pillW,
+          height: pillH,
+          text: textLabel,
+          fontSize: CANVAS_CONFIG.DIM_FONT_SIZE_PX,
+          fontStyle: "700",
+          fill: colors.dimLineText,
+          align: "center",
+          verticalAlign: "middle",
+        })
+      );
+    }
+    this._dimensionsLayer.batchDraw();
+  }
+
   _drawShelves() {
     for (const group of this._shelfGroups.values()) {
       group.destroy();
@@ -485,6 +799,7 @@ export class StoreMapCanvas {
 
     this._dotsVisible = this._shouldShowProductDots();
     this._transformer.moveToTop();
+    this._selectionBoxNode.moveToTop();
     this._syncEditCapabilities();
     this._syncShelfStyles();
     this._shelvesLayer.batchDraw();
@@ -816,6 +1131,8 @@ export class StoreMapCanvas {
     rotGroup.add(dotsGroup);
 
     const layout = this._computeSafeContentLayout(shape, rotation, widthPx, heightPx);
+    const iconSymbol = SHELF_ICON_SYMBOLS[shelf.icon] || "";
+    const labelPrefix = iconSymbol ? `${iconSymbol} #${shelf.shelf_number}` : `#${shelf.shelf_number}`;
     const labelText = new window.Konva.Text({
       name: "shelf-label",
       x: layout.labelX,
@@ -823,7 +1140,7 @@ export class StoreMapCanvas {
       width: layout.labelW,
       height: layout.labelH,
       align: layout.labelAlign,
-      text: `#${shelf.shelf_number} ${shelf.label}`,
+      text: `${labelPrefix} ${shelf.label}`,
       fontSize: CANVAS_CONFIG.SHELF_LABEL_FONT_SIZE_PX,
       fontStyle: "600",
       fill: colors.shelfText,
@@ -833,11 +1150,39 @@ export class StoreMapCanvas {
     });
 
     const productsBtn = this._createShelfProductsButton(shelf, layout, colors);
+    const badgeR = CANVAS_CONFIG.ALERT_BADGE_RADIUS_PX;
+    const alertBadge = new window.Konva.Group({
+      name: "shelf-alert-badge",
+      x: Math.max(badgeR, widthPx - badgeR - 2),
+      y: badgeR + 2,
+      visible: false,
+      listening: false,
+    });
+    const alertBg = new window.Konva.Circle({
+      name: "shelf-alert-badge-bg",
+      radius: badgeR,
+      fill: colors.shelfExpiredStroke,
+    });
+    const alertText = new window.Konva.Text({
+      name: "shelf-alert-badge-text",
+      x: -badgeR,
+      y: -badgeR,
+      width: badgeR * 2,
+      height: badgeR * 2,
+      text: "!",
+      fontSize: CANVAS_CONFIG.ALERT_BADGE_FONT_PX,
+      fontStyle: "800",
+      fill: colors.alertBadgeText,
+      align: "center",
+      verticalAlign: "middle",
+    });
+    alertBadge.add(alertBg, alertText);
 
     group.add(boundsRect);
     group.add(rotGroup);
     group.add(labelText);
     group.add(productsBtn);
+    group.add(alertBadge);
 
     this._shelfNodes.set(shelf.shelf_number, {
       boundsNode: boundsRect,
@@ -849,12 +1194,15 @@ export class StoreMapCanvas {
       btnGroup: productsBtn,
       btnBg: productsBtn.findOne(".shelf-products-btn-bg"),
       btnText: productsBtn.findOne(".shelf-products-btn-text"),
+      alertBadge,
+      alertBg,
       lastStyleKey: null,
     });
 
     group.setAttr("shelfNumber", shelf.shelf_number);
     group.setAttr("shelfShape", shape);
     group.setAttr("shelfRotation", rotation);
+    group.setAttr("shelfColor", shelf.color || SHELF_COLORS.EMERALD);
     group.setAttr("expiryStatus", getShelfExpiryStatus(shelf));
     group.setAttr("shelfRect", {
       x: shelf.x,
@@ -865,6 +1213,17 @@ export class StoreMapCanvas {
 
     group.on("click tap", (evt) => {
       evt.cancelBubble = true;
+      const isShift = Boolean(evt.evt?.shiftKey);
+      if (this._isEditMode && (this._isMultiSelectMode || isShift)) {
+        const nextSet = new Set(this._selectedShelfNumbers);
+        if (nextSet.has(shelf.shelf_number)) {
+          nextSet.delete(shelf.shelf_number);
+        } else {
+          nextSet.add(shelf.shelf_number);
+        }
+        this._onSelectShelves(Array.from(nextSet));
+        return;
+      }
       this._onSelectShelf(shelf.shelf_number);
     });
 
@@ -1140,6 +1499,12 @@ export class StoreMapCanvas {
         btnBg.size({ width: layout.btnW, height: layout.btnH });
         btnText.size({ width: layout.btnW, height: layout.btnH });
       }
+
+      const alertBadge = refs?.alertBadge || group.findOne(".shelf-alert-badge");
+      if (alertBadge) {
+        const badgeR = CANVAS_CONFIG.ALERT_BADGE_RADIUS_PX;
+        alertBadge.position({ x: Math.max(badgeR, widthPx - badgeR - 2), y: badgeR + 2 });
+      }
     }
 
     this._transformer.forceUpdate();
@@ -1255,7 +1620,7 @@ export class StoreMapCanvas {
     return parentTransform.point({ x: candX * ppm, y: candY * ppm });
   }
 
-  _boundTransformBox(oldBox, newBox) {
+  _boundTransformBox(oldBox, newBox, isFixture = false) {
     if (!this._store) {
       return oldBox;
     }
@@ -1275,7 +1640,7 @@ export class StoreMapCanvas {
     const widthM = x2 - x1;
     const heightM = y2 - y1;
 
-    const limits = RUNTIME_CONFIG.shelf_limits;
+    const limits = isFixture ? RUNTIME_CONFIG.fixture_limits : RUNTIME_CONFIG.shelf_limits;
     const eps = CANVAS_CONFIG.GEOMETRY_EPSILON;
     const outOfBounds =
       x1 < -eps ||
@@ -1293,15 +1658,53 @@ export class StoreMapCanvas {
 
   _syncEditCapabilities() {
     let attachedGroup = null;
+    const isSingleShelfSelected = this._selectedShelfNumbers.size === 1;
     for (const [shelfNumber, group] of this._shelfGroups.entries()) {
       const isSaving = this._savingShelves.has(shelfNumber);
       const canDrag = this._isEditMode && !isSaving && !this._isPinching;
       group.draggable(canDrag);
-      if (shelfNumber === this._selectedShelfNumber && canDrag) {
+      if (isSingleShelfSelected && shelfNumber === this._selectedShelfNumber && canDrag) {
         attachedGroup = group;
       }
     }
     this._transformer.nodes(attachedGroup ? [attachedGroup] : []);
+
+    let attachedSolidFix = null;
+    let attachedStorageFix = null;
+    for (const [fixtureId, group] of this._fixtureGroups.entries()) {
+      const isSaving = this._savingFixtures.has(fixtureId);
+      const canDrag = this._isEditMode && !isSaving && !this._isPinching;
+      group.draggable(canDrag);
+      if (fixtureId === this._selectedFixtureId && canDrag) {
+        const isSolid = group.getAttr("fixtureType") !== "storage_zone";
+        if (isSolid) {
+          attachedSolidFix = group;
+        } else {
+          attachedStorageFix = group;
+        }
+      }
+    }
+    this._fixtureTransformer.nodes(attachedSolidFix ? [attachedSolidFix] : []);
+    this._storageTransformer.nodes(attachedStorageFix ? [attachedStorageFix] : []);
+  }
+
+  _syncFixtureStyles() {
+    if (!this._store) {
+      return;
+    }
+    for (const fixture of this._store.fixtures || []) {
+      const group = this._fixtureGroups.get(fixture.fixture_id);
+      if (!group) {
+        continue;
+      }
+      syncFixtureGroupStyle({
+        group,
+        fixture,
+        theme: this._theme,
+        isSelected: fixture.fixture_id === this._selectedFixtureId,
+        isSaving: this._savingFixtures.has(fixture.fixture_id),
+      });
+    }
   }
 
   _syncShelfStyles() {
@@ -1313,17 +1716,36 @@ export class StoreMapCanvas {
         continue;
       }
       const isSaving = this._savingShelves.has(shelfNumber);
-      const isSelected = shelfNumber === this._selectedShelfNumber;
+      const isSelected = this._selectedShelfNumbers.has(shelfNumber);
+      const isMulti = this._selectedShelfNumbers.size > 1 && isSelected;
       const isHighlighted = this._highlightedShelves.has(shelfNumber);
       const isInvalid = this._liveInvalidShelf === shelfNumber;
       const expiryStatus = group.getAttr("expiryStatus") || EXPIRY_STATUS.OK;
+      const shelfColor = group.getAttr("shelfColor") || SHELF_COLORS.EMERALD;
 
-      const styleKey = `${this._theme}:${isSaving ? 1 : 0}:${isSelected ? 1 : 0}:${isHighlighted ? 1 : 0}:${isInvalid ? 1 : 0}:${expiryStatus}`;
+      const styleKey = [
+        this._theme,
+        shelfColor,
+        isSaving ? 1 : 0,
+        isSelected ? 1 : 0,
+        isMulti ? 1 : 0,
+        isHighlighted ? 1 : 0,
+        isInvalid ? 1 : 0,
+        expiryStatus,
+      ].join(":");
       if (refs && refs.lastStyleKey === styleKey) {
         continue;
       }
       if (refs) {
         refs.lastStyleKey = styleKey;
+      }
+
+      if (refs?.alertBadge && refs?.alertBg) {
+        const showAlert = expiryStatus === EXPIRY_STATUS.EXPIRED || expiryStatus === EXPIRY_STATUS.SOON;
+        refs.alertBadge.visible(showAlert);
+        refs.alertBg.fill(
+          expiryStatus === EXPIRY_STATUS.EXPIRED ? colors.shelfExpiredStroke : colors.shelfWarningStroke
+        );
       }
 
       if (isInvalid) {
@@ -1337,38 +1759,57 @@ export class StoreMapCanvas {
       }
 
       shapeNode.dash([]);
-      let fillColor = colors.shelfFill;
-      let strokeColor = colors.shelfStroke;
+      const presetColors = getShelfStyleColors(shelfColor, this._theme);
+      let fillColor = isSelected ? presetColors.selectedFill : presetColors.fill;
+      let strokeColor = isSelected ? presetColors.selectedStroke : presetColors.stroke;
+      let strokeW = isSelected
+        ? CANVAS_CONFIG.SHELF_SELECTED_STROKE_WIDTH_PX
+        : CANVAS_CONFIG.SHELF_STROKE_WIDTH_PX;
+
       if (isSaving) {
         fillColor = colors.shelfSavingFill;
       } else if (expiryStatus === EXPIRY_STATUS.EXPIRED) {
-        fillColor = colors.shelfExpiredFill;
+        // Keep red expiry border dominant over every shelf preset color.
         strokeColor = colors.shelfExpiredStroke;
+        strokeW = CANVAS_CONFIG.EXPIRY_RING_WIDTH_PX;
       } else if (expiryStatus === EXPIRY_STATUS.SOON) {
-        fillColor = colors.shelfWarningFill;
+        // Keep amber expiry border dominant over every shelf preset color.
         strokeColor = colors.shelfWarningStroke;
-      } else if (isSelected) {
-        fillColor = colors.shelfSelectedFill;
+        strokeW = CANVAS_CONFIG.EXPIRY_RING_WIDTH_PX;
       }
 
       if (isHighlighted) {
         strokeColor = colors.shelfMatchStroke;
-      } else if (isSelected && expiryStatus === EXPIRY_STATUS.OK) {
-        strokeColor = colors.shelfSelectedStroke;
+        strokeW = CANVAS_CONFIG.SHELF_HIGHLIGHT_STROKE_WIDTH_PX;
+      } else if (isMulti && expiryStatus === EXPIRY_STATUS.OK) {
+        strokeColor = colors.multiSelectStroke;
+        strokeW = CANVAS_CONFIG.MULTI_SELECT_STROKE_WIDTH_PX;
       }
 
       shapeNode.fill(fillColor);
       shapeNode.stroke(strokeColor);
-      shapeNode.strokeWidth(
-        isHighlighted
-          ? CANVAS_CONFIG.SHELF_HIGHLIGHT_STROKE_WIDTH_PX
-          : isSelected
-            ? CANVAS_CONFIG.SHELF_SELECTED_STROKE_WIDTH_PX
-            : CANVAS_CONFIG.SHELF_STROKE_WIDTH_PX
+      shapeNode.strokeWidth(strokeW);
+      shapeNode.shadowColor(
+        expiryStatus === EXPIRY_STATUS.EXPIRED
+          ? colors.shelfExpiredStroke
+          : expiryStatus === EXPIRY_STATUS.SOON
+            ? colors.shelfWarningStroke
+            : colors.shelfMatchStroke
       );
-      shapeNode.shadowColor(colors.shelfMatchStroke);
-      shapeNode.shadowBlur(isHighlighted ? CANVAS_CONFIG.SHELF_HIGHLIGHT_SHADOW_BLUR_PX : 0);
-      shapeNode.shadowOpacity(isHighlighted ? CANVAS_CONFIG.SHELF_HIGHLIGHT_SHADOW_OPACITY : 0);
+      shapeNode.shadowBlur(
+        isHighlighted
+          ? CANVAS_CONFIG.SHELF_HIGHLIGHT_SHADOW_BLUR_PX
+          : expiryStatus !== EXPIRY_STATUS.OK
+            ? 5
+            : 0
+      );
+      shapeNode.shadowOpacity(
+        isHighlighted
+          ? CANVAS_CONFIG.SHELF_HIGHLIGHT_SHADOW_OPACITY
+          : expiryStatus !== EXPIRY_STATUS.OK
+            ? 0.35
+            : 0
+      );
     }
   }
 
@@ -1389,9 +1830,78 @@ export class StoreMapCanvas {
 
   _bindStageEvents() {
     this._stage.on("click tap", (evt) => {
-      if (evt.target === this._stage) {
+      if (evt.target === this._stage && !this._boxSelectStart) {
         this._onSelectShelf(null);
       }
+    });
+
+    // Desktop Shift+drag rubber-band multi-select on empty stage.
+    this._stage.on("mousedown", (evt) => {
+      if (evt.target !== this._stage || !this._isEditMode || !evt.evt?.shiftKey) {
+        return;
+      }
+      const pos = this._shelvesLayer.getRelativePointerPosition();
+      if (!pos) {
+        return;
+      }
+      this._stage.draggable(false);
+      this._boxSelectStart = pos;
+      this._selectionBoxNode.position(pos);
+      this._selectionBoxNode.size({ width: 0, height: 0 });
+      this._selectionBoxNode.visible(true);
+    });
+
+    this._stage.on("mousemove", () => {
+      if (!this._boxSelectStart) {
+        return;
+      }
+      const pos = this._shelvesLayer.getRelativePointerPosition();
+      if (!pos) {
+        return;
+      }
+      this._selectionBoxNode.setAttrs({
+        x: Math.min(this._boxSelectStart.x, pos.x),
+        y: Math.min(this._boxSelectStart.y, pos.y),
+        width: Math.abs(pos.x - this._boxSelectStart.x),
+        height: Math.abs(pos.y - this._boxSelectStart.y),
+      });
+      this._shelvesLayer.batchDraw();
+    });
+
+    this._stage.on("mouseup", () => {
+      if (!this._boxSelectStart) {
+        return;
+      }
+      const start = this._boxSelectStart;
+      this._boxSelectStart = null;
+      this._stage.draggable(true);
+      const boxPx = {
+        x: this._selectionBoxNode.x(),
+        y: this._selectionBoxNode.y(),
+        width: this._selectionBoxNode.width(),
+        height: this._selectionBoxNode.height(),
+      };
+      this._selectionBoxNode.visible(false);
+      this._shelvesLayer.batchDraw();
+
+      if (
+        Math.hypot(boxPx.width, boxPx.height) < CANVAS_CONFIG.SELECTION_MIN_DRAG_PX ||
+        !this._store
+      ) {
+        void start;
+        return;
+      }
+      const ppm = this._pixelsPerMeter;
+      const boxM = {
+        x: boxPx.x / ppm,
+        y: boxPx.y / ppm,
+        width: boxPx.width / ppm,
+        height: boxPx.height / ppm,
+      };
+      const matched = (this._store.shelves || [])
+        .filter((s) => rectsOverlap(boxM, s))
+        .map((s) => s.shelf_number);
+      this._onSelectShelves(matched);
     });
 
     this._stage.on("wheel", (evt) => {

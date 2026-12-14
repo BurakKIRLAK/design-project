@@ -33,6 +33,14 @@ class DuplicateUsernameError(DomainError):
     """Duplicate account username."""
 
 
+class DuplicateFixtureError(DomainError):
+    """Duplicate fixture ID in store."""
+
+
+class DuplicateTemplateError(DomainError):
+    """Duplicate shelf template name."""
+
+
 class AuthenticationError(DomainError):
     """Invalid or expired credentials."""
 

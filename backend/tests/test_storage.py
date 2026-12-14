@@ -7,8 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from app.constants import FIXTURE_TYPE_STORAGE_ZONE, FIXTURE_TYPE_SWING_DOOR
 from app.exceptions import (
     DuplicateBarcodeError,
+    DuplicateTemplateError,
     DuplicateUsernameError,
     ItemNotFoundError,
     ShelfNotEmptyError,
@@ -19,8 +21,16 @@ from app.models import FloorRect
 from app.storage.database import DatabaseManager
 from app.storage.sql_loader import MIGRATIONS_DIR, compute_sql_checksum
 from app.storage.store_repository import StoreProductRef, StoreRepository
+from app.storage.template_repository import TemplateRepository
 from app.storage.user_repository import UserRepository
-from tests.helpers import make_product, make_shelf, make_supermarket, make_user
+from tests.helpers import (
+    make_fixture,
+    make_product,
+    make_shelf,
+    make_supermarket,
+    make_template,
+    make_user,
+)
 
 
 class TestAsyncSQLiteStorage(unittest.IsolatedAsyncioTestCase):
@@ -155,9 +165,10 @@ class TestAsyncSQLiteStorage(unittest.IsolatedAsyncioTestCase):
         await db.initialize()
         try:
             applied = await get_applied_migrations(db)
-            self.assertEqual(sorted(applied.keys()), [1, 2])
+            self.assertEqual(sorted(applied.keys()), [1, 2, 3])
             self.assertEqual(applied[1][0], "001_initial_schema.sql")
             self.assertEqual(applied[2][0], "002_shelf_shapes_and_product_positions.sql")
+            self.assertEqual(applied[3][0], "003_shelf_styles_fixtures_and_templates.sql")
 
             expected_checksum = compute_sql_checksum(
                 (MIGRATIONS_DIR / "001_initial_schema.sql").read_text(encoding="utf-8")
@@ -233,8 +244,124 @@ class TestAsyncSQLiteStorage(unittest.IsolatedAsyncioTestCase):
                 shelf = store.get_shelf(1)
                 self.assertEqual(shelf.shape, "rectangle")
                 self.assertEqual(shelf.rotation, 0)
+                self.assertEqual(shelf.shelf_type, "standard")
+                self.assertEqual(shelf.color, "emerald")
+                self.assertEqual(shelf.icon, "box")
                 product = store.find_product_by_id("p1")
                 self.assertEqual(product.pos_x, 0.5)
                 self.assertEqual(product.pos_y, 0.5)
+
+                async with (
+                    db.connection() as conn,
+                    conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' "
+                        "AND name IN ('store_fixtures', 'shelf_templates')"
+                    ) as cur,
+                ):
+                    tables = {str(row[0]) for row in await cur.fetchall()}
+                self.assertEqual(tables, {"store_fixtures", "shelf_templates"})
             finally:
                 await db.close()
+
+    async def test_phase7_fixtures_batch_layout_clone_and_templates(self) -> None:
+        db = DatabaseManager(":memory:")
+        await db.initialize()
+        try:
+            user_repo = UserRepository(db)
+            store_repo = StoreRepository(db)
+            tpl_repo = TemplateRepository(db)
+
+            owner = await user_repo.create_user(make_user(user_id="u-p7", username="mgr_p7"))
+            store = make_supermarket(supermarket_id="s-p7", width=20.0, height=15.0)
+            await store_repo.create_supermarket(store, owner.user_id)
+
+            s1 = make_shelf(
+                1,
+                FloorRect(1.0, 1.0, 3.0, 1.5),
+                shelf_type="wall_cooler",
+                color="teal",
+                icon="snowflake",
+            )
+            s2 = make_shelf(2, FloorRect(5.0, 1.0, 3.0, 1.5))
+            await store_repo.add_shelf("s-p7", s1)
+            await store_repo.add_shelf("s-p7", s2)
+            await store_repo.add_product(
+                StoreProductRef(
+                    "s-p7", make_product("prod-p7", barcode="8690001112223", shelf_number=1)
+                )
+            )
+
+            fix_door = make_fixture(
+                "fix-door",
+                fixture_type=FIXTURE_TYPE_SWING_DOOR,
+                rect=FloorRect(2.0, 14.5, 2.0, 0.5),
+                rotation=180,
+            )
+            fix_zone = make_fixture(
+                "fix-zone",
+                fixture_type=FIXTURE_TYPE_STORAGE_ZONE,
+                rect=FloorRect(12.0, 0.5, 6.0, 4.0),
+            )
+            await store_repo.add_fixture("s-p7", fix_door)
+            await store_repo.add_fixture("s-p7", fix_zone)
+
+            fix_door.label = "Updated Door"
+            await store_repo.update_fixture("s-p7", fix_door)
+            loaded = await store_repo.get_by_id("s-p7", owner.user_id)
+            assert loaded is not None
+            self.assertEqual(len(loaded.fixtures), 2)
+            self.assertEqual(loaded.get_fixture("fix-door").label, "Updated Door")
+            self.assertEqual(loaded.get_shelf(1).shelf_type, "wall_cooler")
+            self.assertEqual(loaded.get_shelf(1).color, "teal")
+            self.assertEqual(loaded.get_shelf(1).icon, "snowflake")
+
+            # Batch update rollback when a non-existent shelf fails mid-transaction.
+            s1_moved = make_shelf(1, FloorRect(1.0, 2.0, 3.0, 1.5))
+            s_missing = make_shelf(99, FloorRect(8.0, 2.0, 3.0, 1.5))
+            with self.assertRaises(ItemNotFoundError):
+                await store_repo.batch_update_shelves("s-p7", [s1_moved, s_missing])
+            after_fail = await store_repo.get_by_id("s-p7", owner.user_id)
+            assert after_fail is not None
+            self.assertEqual(after_fail.get_shelf(1).y, 1.0)
+
+            counter = 0
+
+            def _next_id() -> str:
+                nonlocal counter
+                counter += 1
+                return f"cloned-{counter}"
+
+            cloned = after_fail.clone_for_store(
+                new_store_id="s-p7-copy",
+                name="Branch Copy",
+                location="Ankara",
+                include_products=True,
+                id_generator=_next_id,
+            )
+            await store_repo.clone_supermarket(cloned, owner.user_id)
+            reloaded_clone = await store_repo.get_by_id("s-p7-copy", owner.user_id)
+            assert reloaded_clone is not None
+            self.assertEqual(len(reloaded_clone.shelves), 2)
+            self.assertEqual(len(reloaded_clone.fixtures), 2)
+            self.assertEqual(len(reloaded_clone.get_all_products()), 1)
+            self.assertEqual(reloaded_clone.get_all_products()[0].barcode, "8690001112223")
+
+            await store_repo.delete_fixture("s-p7", "fix-zone")
+            after_del_fix = await store_repo.get_by_id("s-p7", owner.user_id)
+            assert after_del_fix is not None
+            self.assertEqual(len(after_del_fix.fixtures), 1)
+
+            tpl = make_template(
+                template_id="t1", name="Cooler 3x1.5", color="sky", icon="snowflake"
+            )
+            await tpl_repo.create_template(tpl, owner.user_id)
+            self.assertEqual(len(await tpl_repo.list_by_owner(owner.user_id)), 1)
+            with self.assertRaises(DuplicateTemplateError):
+                await tpl_repo.create_template(
+                    make_template(template_id="t2", name="Cooler 3x1.5"),
+                    owner.user_id,
+                )
+            await tpl_repo.delete_template("t1", owner.user_id)
+            self.assertEqual(await tpl_repo.list_by_owner(owner.user_id), [])
+        finally:
+            await db.close()

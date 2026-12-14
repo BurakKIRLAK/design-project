@@ -14,20 +14,29 @@ from app.models import (
     ProductSpec,
     ProductUpdateSpec,
     Shelf,
+    ShelfLayoutItemSpec,
     ShelfSpec,
+    StoreFixture,
+    StoreFixtureSpec,
     Supermarket,
     SupermarketSpec,
 )
 from app.schemas import (
     DeleteResponse,
     DemoStatusResponse,
+    FixtureCreate,
+    FixtureResponse,
+    FixtureUpdate,
     ProductCreate,
     ProductResponse,
     ProductSearchResponse,
     ProductUpdate,
+    ShelfBatchLayoutRequest,
+    ShelfBatchLayoutResponse,
     ShelfCreate,
     ShelfResponse,
     ShelfUpdate,
+    SupermarketCloneRequest,
     SupermarketCreate,
     SupermarketListResponse,
     SupermarketResponse,
@@ -35,8 +44,10 @@ from app.schemas import (
 )
 from app.services.store_backends import (
     ActorContext,
+    CloneStoreSpec,
     DemoSessionManagerProtocol,
     DemoStoreBackend,
+    FixtureTarget,
     ProductTarget,
     ShelfTarget,
     SqlStoreBackend,
@@ -49,6 +60,7 @@ from app.services.store_backends import (
 
 __all__ = [
     "ActorContext",
+    "FixtureTarget",
     "ProductTarget",
     "ShelfTarget",
     "StoreLockRegistry",
@@ -82,8 +94,27 @@ def _product_to_response(
     )
 
 
+def _fixture_to_response(
+    fixture: StoreFixture,
+    demo_status: DemoStatusResponse | None = None,
+) -> FixtureResponse:
+    return FixtureResponse(
+        fixture_id=fixture.fixture_id,
+        fixture_type=fixture.fixture_type,
+        label=fixture.label,
+        x=fixture.x,
+        y=fixture.y,
+        width=fixture.width,
+        height=fixture.height,
+        rotation=fixture.rotation,
+        open_side=fixture.open_side,
+        demo_status=demo_status,
+    )
+
+
 def _shelf_to_response(
     shelf: Shelf,
+    warnings: list[str] | None = None,
     demo_status: DemoStatusResponse | None = None,
 ) -> ShelfResponse:
     return ShelfResponse(
@@ -95,7 +126,11 @@ def _shelf_to_response(
         height=shelf.height,
         shape=shelf.shape,
         rotation=shelf.rotation,
+        shelf_type=shelf.shelf_type,
+        color=shelf.color,
+        icon=shelf.icon,
         products=[_product_to_response(product) for product in shelf.products],
+        warnings=[] if warnings is None else warnings,
         demo_status=demo_status,
     )
 
@@ -104,13 +139,20 @@ def _store_to_response(
     store: Supermarket,
     demo_status: DemoStatusResponse | None = None,
 ) -> SupermarketResponse:
+    shelf_responses = [
+        _shelf_to_response(shelf, warnings=store.get_shelf_warnings(shelf.shelf_number))
+        for shelf in store.shelves
+    ]
+    store_warnings = [msg for item in shelf_responses for msg in item.warnings]
     return SupermarketResponse(
         supermarket_id=store.supermarket_id,
         name=store.name,
         location=store.location,
         width=store.width,
         height=store.height,
-        shelves=[_shelf_to_response(shelf) for shelf in store.shelves],
+        shelves=shelf_responses,
+        fixtures=[_fixture_to_response(fixture) for fixture in store.fixtures],
+        warnings=store_warnings,
         demo_status=demo_status,
     )
 
@@ -175,6 +217,22 @@ class StoreService:
         demo_status = await self._backend_for(target.actor).delete_store(target)
         return DeleteResponse(deleted=True, demo_status=demo_status)
 
+    async def clone_store(
+        self,
+        target: StoreTarget,
+        payload: SupermarketCloneRequest,
+    ) -> SupermarketResponse:
+        """Clone supermarket layout and optional products."""
+        spec = CloneStoreSpec(
+            new_store_id=self._id_generator(),
+            name=payload.name,
+            location=payload.location,
+            include_products=payload.include_products,
+            id_generator=self._id_generator,
+        )
+        cloned, demo_status = await self._backend_for(target.actor).clone_store(target, spec)
+        return _store_to_response(cloned, demo_status=demo_status)
+
     async def add_shelf(self, target: StoreTarget, payload: ShelfCreate) -> ShelfResponse:
         """Add validated shelf to supermarket."""
         shelf = Shelf(
@@ -189,20 +247,100 @@ class StoreService:
                 ),
                 shape=payload.shape,
                 rotation=payload.rotation,
+                shelf_type=payload.shelf_type,
+                color=payload.color,
+                icon=payload.icon,
             )
         )
-        created, demo_status = await self._backend_for(target.actor).add_shelf(target, shelf)
-        return _shelf_to_response(created, demo_status=demo_status)
+        result, demo_status = await self._backend_for(target.actor).add_shelf(target, shelf)
+        return _shelf_to_response(result.shelf, warnings=result.warnings, demo_status=demo_status)
 
     async def update_shelf(self, target: ShelfTarget, payload: ShelfUpdate) -> ShelfResponse:
-        """Update shelf geometry, shape, rotation, or label."""
-        _require_any_field(payload.label, payload.rect, payload.shape, payload.rotation)
-        updated, demo_status = await self._backend_for(target.actor).update_shelf(target, payload)
-        return _shelf_to_response(updated, demo_status=demo_status)
+        """Update shelf geometry, style, rotation, or label."""
+        _require_any_field(
+            payload.label,
+            payload.rect,
+            payload.shape,
+            payload.rotation,
+            payload.shelf_type,
+            payload.color,
+            payload.icon,
+        )
+        result, demo_status = await self._backend_for(target.actor).update_shelf(target, payload)
+        return _shelf_to_response(result.shelf, warnings=result.warnings, demo_status=demo_status)
+
+    async def batch_update_shelves(
+        self,
+        target: StoreTarget,
+        payload: ShelfBatchLayoutRequest,
+    ) -> ShelfBatchLayoutResponse:
+        """Move or rotate multiple shelves atomically."""
+        specs = [
+            ShelfLayoutItemSpec(
+                shelf_number=item.shelf_number,
+                rect=FloorRect(
+                    x=item.rect.x,
+                    y=item.rect.y,
+                    width=item.rect.width,
+                    height=item.rect.height,
+                ),
+                rotation=item.rotation,
+            )
+            for item in payload.shelves
+        ]
+        result, demo_status = await self._backend_for(target.actor).batch_update_shelves(
+            target, specs
+        )
+        return ShelfBatchLayoutResponse(
+            shelves=[_shelf_to_response(shelf) for shelf in result.shelves],
+            warnings=result.warnings,
+            demo_status=demo_status,
+        )
 
     async def delete_shelf(self, target: ShelfTarget, force: bool = False) -> DeleteResponse:
         """Delete shelf enforcing emptiness guard."""
         demo_status = await self._backend_for(target.actor).delete_shelf(target, force)
+        return DeleteResponse(deleted=True, demo_status=demo_status)
+
+    async def add_fixture(self, target: StoreTarget, payload: FixtureCreate) -> FixtureResponse:
+        """Add architectural fixture to supermarket."""
+        fixture = StoreFixture(
+            StoreFixtureSpec(
+                fixture_id=self._id_generator(),
+                fixture_type=payload.fixture_type,
+                label=payload.label,
+                rect=FloorRect(
+                    x=payload.rect.x,
+                    y=payload.rect.y,
+                    width=payload.rect.width,
+                    height=payload.rect.height,
+                ),
+                rotation=payload.rotation,
+                open_side=payload.open_side,
+            )
+        )
+        created, demo_status = await self._backend_for(target.actor).add_fixture(target, fixture)
+        return _fixture_to_response(created, demo_status=demo_status)
+
+    async def update_fixture(
+        self,
+        target: FixtureTarget,
+        payload: FixtureUpdate,
+    ) -> FixtureResponse:
+        """Update architectural fixture geometry or style."""
+        _require_any_field(
+            payload.fixture_type,
+            payload.label,
+            payload.rect,
+            payload.rotation,
+            payload.open_side,
+        )
+        updated, demo_status = await self._backend_for(target.actor).update_fixture(target, payload)
+        return _fixture_to_response(updated, demo_status=demo_status)
+
+    async def delete_fixture(self, target: FixtureTarget) -> DeleteResponse:
+        """Delete architectural fixture from supermarket."""
+        demo_status = await self._backend_for(target.actor).delete_fixture(target)
         return DeleteResponse(deleted=True, demo_status=demo_status)
 
     async def add_product(

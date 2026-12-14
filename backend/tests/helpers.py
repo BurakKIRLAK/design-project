@@ -5,10 +5,15 @@ from __future__ import annotations
 from datetime import date
 
 from app.constants import (
+    DEFAULT_FIXTURE_OPEN_SIDE,
     DEFAULT_PRODUCT_POS_X,
     DEFAULT_PRODUCT_POS_Y,
+    DEFAULT_SHELF_COLOR,
+    DEFAULT_SHELF_ICON,
     DEFAULT_SHELF_ROTATION,
     DEFAULT_SHELF_SHAPE,
+    DEFAULT_SHELF_TYPE,
+    FIXTURE_TYPE_CHECKOUT,
     ROLE_MANAGER,
 )
 from app.models import (
@@ -18,6 +23,10 @@ from app.models import (
     ProductSpec,
     Shelf,
     ShelfSpec,
+    ShelfTemplate,
+    ShelfTemplateSpec,
+    StoreFixture,
+    StoreFixtureSpec,
     Supermarket,
     SupermarketSpec,
     User,
@@ -52,6 +61,9 @@ def make_shelf(
     rect: FloorRect | None = None,
     shape: str = DEFAULT_SHELF_SHAPE,
     rotation: int = DEFAULT_SHELF_ROTATION,
+    shelf_type: str = DEFAULT_SHELF_TYPE,
+    color: str = DEFAULT_SHELF_COLOR,
+    icon: str = DEFAULT_SHELF_ICON,
 ) -> Shelf:
     """Build default Shelf for tests."""
     target_rect = FloorRect(0.0, 0.0, 2.0, 1.0) if rect is None else rect
@@ -62,6 +74,9 @@ def make_shelf(
             rect=target_rect,
             shape=shape,
             rotation=rotation,
+            shelf_type=shelf_type,
+            color=color,
+            icon=icon,
         )
     )
 
@@ -94,5 +109,52 @@ def make_user(
             username=username,
             hashed_password="$2b$12$examplehashedpasswordvalue",
             role=role,
+        )
+    )
+
+
+def make_fixture(
+    fixture_id: str = "fix-1",
+    fixture_type: str = FIXTURE_TYPE_CHECKOUT,
+    rect: FloorRect | None = None,
+    label: str = "Checkout",
+    rotation: int = DEFAULT_SHELF_ROTATION,
+    open_side: str = DEFAULT_FIXTURE_OPEN_SIDE,
+) -> StoreFixture:
+    """Build default StoreFixture for tests."""
+    target_rect = FloorRect(0.0, 0.0, 2.0, 1.0) if rect is None else rect
+    return StoreFixture(
+        StoreFixtureSpec(
+            fixture_id=fixture_id,
+            fixture_type=fixture_type,
+            rect=target_rect,
+            label=label,
+            rotation=rotation,
+            open_side=open_side,
+        )
+    )
+
+
+def make_template(
+    template_id: str = "tpl-1",
+    name: str = "Standard Aisle",
+    width: float = 3.0,
+    height: float = 1.5,
+    shape: str = DEFAULT_SHELF_SHAPE,
+    shelf_type: str = DEFAULT_SHELF_TYPE,
+    color: str = DEFAULT_SHELF_COLOR,
+    icon: str = DEFAULT_SHELF_ICON,
+) -> ShelfTemplate:
+    """Build default ShelfTemplate for tests."""
+    return ShelfTemplate(
+        ShelfTemplateSpec(
+            template_id=template_id,
+            name=name,
+            width=width,
+            height=height,
+            shape=shape,
+            shelf_type=shelf_type,
+            color=color,
+            icon=icon,
         )
     )

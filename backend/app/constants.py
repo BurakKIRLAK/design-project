@@ -33,6 +33,86 @@ DEFAULT_SHELF_SHAPE = SHELF_SHAPE_RECTANGLE
 VALID_SHELF_ROTATIONS = (0, 90, 180, 270)
 DEFAULT_SHELF_ROTATION = 0
 
+SHELF_TYPE_STANDARD = "standard"
+SHELF_TYPE_ISLAND_FRIDGE = "island_fridge"
+SHELF_TYPE_WALL_COOLER = "wall_cooler"
+VALID_SHELF_TYPES = (
+    SHELF_TYPE_STANDARD,
+    SHELF_TYPE_ISLAND_FRIDGE,
+    SHELF_TYPE_WALL_COOLER,
+)
+DEFAULT_SHELF_TYPE = SHELF_TYPE_STANDARD
+
+# Expiry-safe palette strictly excluding yellow/amber/orange/red alert hues.
+SHELF_COLOR_EMERALD = "emerald"
+SHELF_COLOR_SKY = "sky"
+SHELF_COLOR_TEAL = "teal"
+SHELF_COLOR_INDIGO = "indigo"
+SHELF_COLOR_VIOLET = "violet"
+SHELF_COLOR_SLATE = "slate"
+VALID_SHELF_COLORS = (
+    SHELF_COLOR_EMERALD,
+    SHELF_COLOR_SKY,
+    SHELF_COLOR_TEAL,
+    SHELF_COLOR_INDIGO,
+    SHELF_COLOR_VIOLET,
+    SHELF_COLOR_SLATE,
+)
+DEFAULT_SHELF_COLOR = SHELF_COLOR_EMERALD
+SHELF_COLOR_PALETTE = (
+    {"name": SHELF_COLOR_EMERALD, "label": "Emerald", "hex": "#10b981"},
+    {"name": SHELF_COLOR_SKY, "label": "Sky", "hex": "#0ea5e9"},
+    {"name": SHELF_COLOR_TEAL, "label": "Teal", "hex": "#14b8a6"},
+    {"name": SHELF_COLOR_INDIGO, "label": "Indigo", "hex": "#6366f1"},
+    {"name": SHELF_COLOR_VIOLET, "label": "Violet", "hex": "#8b5cf6"},
+    {"name": SHELF_COLOR_SLATE, "label": "Slate", "hex": "#64748b"},
+)
+
+SHELF_ICON_BOX = "box"
+SHELF_ICON_SNOWFLAKE = "snowflake"
+SHELF_ICON_CUP = "cup"
+SHELF_ICON_BREAD = "bread"
+SHELF_ICON_BOTTLE = "bottle"
+SHELF_ICON_TAG = "tag"
+VALID_SHELF_ICONS = (
+    SHELF_ICON_BOX,
+    SHELF_ICON_SNOWFLAKE,
+    SHELF_ICON_CUP,
+    SHELF_ICON_BREAD,
+    SHELF_ICON_BOTTLE,
+    SHELF_ICON_TAG,
+)
+DEFAULT_SHELF_ICON = SHELF_ICON_BOX
+
+FIXTURE_TYPE_SWING_DOOR = "swing_door"
+FIXTURE_TYPE_SLIDING_DOOR = "sliding_door"
+FIXTURE_TYPE_FIRE_EXIT = "fire_exit"
+FIXTURE_TYPE_CHECKOUT = "checkout"
+FIXTURE_TYPE_STORAGE_ZONE = "storage_zone"
+VALID_FIXTURE_TYPES = (
+    FIXTURE_TYPE_SWING_DOOR,
+    FIXTURE_TYPE_SLIDING_DOOR,
+    FIXTURE_TYPE_FIRE_EXIT,
+    FIXTURE_TYPE_CHECKOUT,
+    FIXTURE_TYPE_STORAGE_ZONE,
+)
+OPEN_SIDE_LEFT = "left"
+OPEN_SIDE_RIGHT = "right"
+OPEN_SIDE_NONE = "none"
+VALID_FIXTURE_OPEN_SIDES = (OPEN_SIDE_LEFT, OPEN_SIDE_RIGHT, OPEN_SIDE_NONE)
+DEFAULT_FIXTURE_OPEN_SIDE = OPEN_SIDE_LEFT
+
+MIN_FIXTURE_WIDTH_M = 0.5
+MAX_FIXTURE_WIDTH_M = 50.0
+MIN_FIXTURE_HEIGHT_M = 0.5
+MAX_FIXTURE_HEIGHT_M = 50.0
+
+DEFAULT_AISLE_GAP_M = 1.5
+MIN_AISLE_GAP_M = 0.5
+MAX_AISLE_GAP_M = 10.0
+
+MAX_TEMPLATES_PER_USER = 50
+
 MIN_PRODUCT_POS = 0.0
 MAX_PRODUCT_POS = 1.0
 DEFAULT_PRODUCT_POS_X = 0.5
@@ -71,6 +151,11 @@ ERR_INVALID_USERNAME = "Username '{value}' contains unsupported characters."
 ERR_INVALID_ROLE = "Role '{value}' is not supported."
 ERR_INVALID_SHELF_SHAPE = "Shelf shape '{value}' is not supported."
 ERR_INVALID_SHELF_ROTATION = "Shelf rotation '{value}' must be 0, 90, 180, or 270."
+ERR_INVALID_SHELF_TYPE = "Shelf type '{value}' is not supported."
+ERR_INVALID_SHELF_COLOR = "Shelf color '{value}' is not supported."
+ERR_INVALID_SHELF_ICON = "Shelf icon '{value}' is not supported."
+ERR_INVALID_FIXTURE_TYPE = "Fixture type '{value}' is not supported."
+ERR_INVALID_FIXTURE_OPEN_SIDE = "Fixture open side '{value}' is not supported."
 ERR_INVALID_MIGRATION_FILE = "Migration filename '{filename}' must match NNN_name.sql."
 ERR_DUPLICATE_MIGRATION_VERSION = "Duplicate migration version {version}."
 ERR_MIGRATION_CHECKSUM = "Checksum mismatch for applied migration '{filename}'."
@@ -83,6 +168,17 @@ ERR_DUPLICATE_BARCODE = "Barcode '{barcode}' already exists in store."
 ERR_SHELF_MISMATCH = "Product shelf number {product_shelf} does not match shelf {shelf_number}."
 ERR_SHELF_NOT_EMPTY = "Remove products before deleting shelf {shelf_number}."
 ERR_STORE_TOO_SMALL = "Store size cannot exclude existing shelf {shelf_number}."
+ERR_STORE_TOO_SMALL_FIXTURE = "Store size cannot exclude existing fixture '{fixture_id}'."
+ERR_FIXTURE_OUT_OF_BOUNDS = "Fixture '{fixture_id}' exceeds store boundaries."
+ERR_DUPLICATE_FIXTURE = "Fixture '{fixture_id}' already exists in store."
+ERR_FIXTURE_OVERLAP = "Fixture '{fixture_id}' overlaps another solid fixture."
+ERR_FIXTURE_SHELF_OVERLAP = "Fixture conflicts with shelf {shelf_number}."
+ERR_SHELF_FIXTURE_OVERLAP = "Shelf {shelf_number} overlaps solid fixture ({fixture_type})."
+ERR_SHELF_FIRE_EXIT_CLEARANCE = "Shelf {shelf_number} blocks fire exit swing clearance."
+ERR_DOOR_CLEARANCE_WARNING = "Shelf {shelf_number} overlaps swing clearance of door '{door_label}'."
+ERR_DUPLICATE_BATCH_SHELF = "Duplicate shelf number {shelf_number} in batch layout."
+ERR_DUPLICATE_TEMPLATE = "Template '{name}' already exists."
+ERR_TEMPLATE_LIMIT_REACHED = "Template limit of {limit} reached."
 ERR_ITEM_NOT_FOUND = "{item} '{identifier}' was not found."
 
 API_V1_PREFIX = "/api/v1"

@@ -32,10 +32,12 @@ from app.rate_limiter import InMemoryRateLimiter, RateLimitRule
 from app.security import decode_access_token
 from app.services.auth_service import AuthService
 from app.services.store_service import ActorContext, StoreLockRegistry, StoreService
+from app.services.template_service import TemplateService
 from app.settings import Settings
 from app.storage.database import DatabaseManager
 from app.storage.demo_store import DemoSessionManager
 from app.storage.store_repository import StoreRepository
+from app.storage.template_repository import TemplateRepository
 from app.storage.user_repository import UserRepository
 
 _bearer_scheme = HTTPBearer(auto_error=False)
@@ -81,6 +83,13 @@ def get_store_repository(
     return StoreRepository(db)
 
 
+def get_template_repository(
+    db: Annotated[DatabaseManager, Depends(get_db_manager)],
+) -> TemplateRepository:
+    """Provide template repository dependency."""
+    return TemplateRepository(db)
+
+
 def get_demo_manager(request: Request) -> DemoSessionManager:
     """Provide RAM demo session manager."""
     return request.app.state.demo_manager  # type: ignore[no-any-return]
@@ -112,6 +121,19 @@ def get_store_service(
     """Provide store service dependency."""
     return StoreService(
         store_repo=store_repo,
+        demo_manager=demo_manager,
+        store_locks=store_locks,
+    )
+
+
+def get_template_service(
+    template_repo: Annotated[TemplateRepository, Depends(get_template_repository)],
+    demo_manager: Annotated[DemoSessionManager, Depends(get_demo_manager)],
+    store_locks: Annotated[StoreLockRegistry, Depends(get_store_locks)],
+) -> TemplateService:
+    """Provide template service dependency."""
+    return TemplateService(
+        template_repo=template_repo,
         demo_manager=demo_manager,
         store_locks=store_locks,
     )

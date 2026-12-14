@@ -57,6 +57,79 @@ export const SHELF_SHAPES = Object.freeze({
   CAPSULE: "capsule",
 });
 
+export const SHELF_TYPES = Object.freeze({
+  STANDARD: "standard",
+  ISLAND_FRIDGE: "island_fridge",
+  WALL_COOLER: "wall_cooler",
+});
+
+export const SHELF_COLORS = Object.freeze({
+  EMERALD: "emerald",
+  SKY: "sky",
+  TEAL: "teal",
+  INDIGO: "indigo",
+  VIOLET: "violet",
+  SLATE: "slate",
+});
+
+export const SHELF_ICONS = Object.freeze({
+  BOX: "box",
+  SNOWFLAKE: "snowflake",
+  CUP: "cup",
+  BREAD: "bread",
+  BOTTLE: "bottle",
+  TAG: "tag",
+});
+
+export const SHELF_ICON_SYMBOLS = Object.freeze({
+  [SHELF_ICONS.BOX]: "▣",
+  [SHELF_ICONS.SNOWFLAKE]: "❄",
+  [SHELF_ICONS.CUP]: "☕",
+  [SHELF_ICONS.BREAD]: "▤",
+  [SHELF_ICONS.BOTTLE]: "⏣",
+  [SHELF_ICONS.TAG]: "⚑",
+});
+
+export const SHELF_TYPE_DEFAULTS = Object.freeze({
+  [SHELF_TYPES.STANDARD]: Object.freeze({
+    color: SHELF_COLORS.EMERALD,
+    icon: SHELF_ICONS.BOX,
+    label: "Standard",
+  }),
+  [SHELF_TYPES.ISLAND_FRIDGE]: Object.freeze({
+    color: SHELF_COLORS.SKY,
+    icon: SHELF_ICONS.SNOWFLAKE,
+    label: "Island Fridge",
+  }),
+  [SHELF_TYPES.WALL_COOLER]: Object.freeze({
+    color: SHELF_COLORS.TEAL,
+    icon: SHELF_ICONS.SNOWFLAKE,
+    label: "Wall Cooler",
+  }),
+});
+
+export const FIXTURE_TYPES = Object.freeze({
+  SWING_DOOR: "swing_door",
+  SLIDING_DOOR: "sliding_door",
+  FIRE_EXIT: "fire_exit",
+  CHECKOUT: "checkout",
+  STORAGE_ZONE: "storage_zone",
+});
+
+export const FIXTURE_OPEN_SIDES = Object.freeze({
+  LEFT: "left",
+  RIGHT: "right",
+  NONE: "none",
+});
+
+export const FIXTURE_LABELS = Object.freeze({
+  [FIXTURE_TYPES.SWING_DOOR]: "Swing Door",
+  [FIXTURE_TYPES.SLIDING_DOOR]: "Sliding Door",
+  [FIXTURE_TYPES.FIRE_EXIT]: "Fire Exit",
+  [FIXTURE_TYPES.CHECKOUT]: "Checkout",
+  [FIXTURE_TYPES.STORAGE_ZONE]: "Storage Zone",
+});
+
 export const ROTATION_CONFIG = Object.freeze({
   STEP_DEG: 90,
   FULL_DEG: 360,
@@ -87,6 +160,7 @@ export const STORAGE_KEYS = Object.freeze({
   DEMO_SESSION_ID: "sc_demo_session_id",
   ACTIVE_STORE_ID: "sc_active_store_id",
   THEME: "sc_theme",
+  BRUSH_STYLE: "sc_brush_style",
 });
 
 export const HEADERS = Object.freeze({
@@ -122,6 +196,86 @@ export const TEXT_LIMITS = Object.freeze({
   MAX_PASSWORD_BYTES: 72,
 });
 
+// Expiry-safe shelf palette presets excluding yellow/amber/orange/red hues.
+export const SHELF_COLOR_THEMES = Object.freeze({
+  [THEME_MODES.LIGHT]: Object.freeze({
+    [SHELF_COLORS.EMERALD]: Object.freeze({
+      fill: "#ecfdf5",
+      selectedFill: "#d1fae5",
+      stroke: "#059669",
+      selectedStroke: "#047857",
+    }),
+    [SHELF_COLORS.SKY]: Object.freeze({
+      fill: "#f0f9ff",
+      selectedFill: "#e0f2fe",
+      stroke: "#0284c7",
+      selectedStroke: "#0369a1",
+    }),
+    [SHELF_COLORS.TEAL]: Object.freeze({
+      fill: "#f0fdfa",
+      selectedFill: "#ccfbf1",
+      stroke: "#0d9488",
+      selectedStroke: "#0f766e",
+    }),
+    [SHELF_COLORS.INDIGO]: Object.freeze({
+      fill: "#eef2ff",
+      selectedFill: "#e0e7ff",
+      stroke: "#4f46e5",
+      selectedStroke: "#4338ca",
+    }),
+    [SHELF_COLORS.VIOLET]: Object.freeze({
+      fill: "#f5f3ff",
+      selectedFill: "#ede9fe",
+      stroke: "#7c3aed",
+      selectedStroke: "#6d28d9",
+    }),
+    [SHELF_COLORS.SLATE]: Object.freeze({
+      fill: "#f8fafc",
+      selectedFill: "#e2e8f0",
+      stroke: "#475569",
+      selectedStroke: "#334155",
+    }),
+  }),
+  [THEME_MODES.DARK]: Object.freeze({
+    [SHELF_COLORS.EMERALD]: Object.freeze({
+      fill: "#064e3b",
+      selectedFill: "#065f46",
+      stroke: "#10b981",
+      selectedStroke: "#34d399",
+    }),
+    [SHELF_COLORS.SKY]: Object.freeze({
+      fill: "#0c4a6e",
+      selectedFill: "#075985",
+      stroke: "#38bdf8",
+      selectedStroke: "#7dd3fc",
+    }),
+    [SHELF_COLORS.TEAL]: Object.freeze({
+      fill: "#134e4a",
+      selectedFill: "#115e59",
+      stroke: "#2dd4bf",
+      selectedStroke: "#5eead4",
+    }),
+    [SHELF_COLORS.INDIGO]: Object.freeze({
+      fill: "#1e1b4b",
+      selectedFill: "#312e81",
+      stroke: "#818cf8",
+      selectedStroke: "#a5b4fc",
+    }),
+    [SHELF_COLORS.VIOLET]: Object.freeze({
+      fill: "#2e1065",
+      selectedFill: "#4c1d95",
+      stroke: "#a78bfa",
+      selectedStroke: "#c4b5fd",
+    }),
+    [SHELF_COLORS.SLATE]: Object.freeze({
+      fill: "#1e293b",
+      selectedFill: "#334155",
+      stroke: "#94a3b8",
+      selectedStroke: "#cbd5e1",
+    }),
+  }),
+});
+
 export const THEMES = Object.freeze({
   [THEME_MODES.LIGHT]: Object.freeze({
     gridBg: "#ffffff",
@@ -151,6 +305,30 @@ export const THEMES = Object.freeze({
     shelfBtnFill: "#0f172a",
     shelfBtnText: "#ffffff",
     shelfText: "#0f172a",
+    fixtureDoorFill: "#e2e8f0",
+    fixtureDoorStroke: "#334155",
+    fixtureArcStroke: "rgba(51, 65, 85, 0.65)",
+    fixtureArcFill: "rgba(148, 163, 184, 0.14)",
+    fixtureFireFill: "#fee2e2",
+    fixtureFireStroke: "#dc2626",
+    fixtureFireClearance: "rgba(220, 38, 38, 0.10)",
+    fixtureCheckoutFill: "#e0f2fe",
+    fixtureCheckoutStroke: "#0369a1",
+    fixtureStorageFill: "rgba(100, 116, 139, 0.10)",
+    fixtureStorageStroke: "#64748b",
+    fixtureText: "#0f172a",
+    fixtureSelectedStroke: "#2563eb",
+    dimLineStroke: "#475569",
+    dimLineTextBg: "rgba(255, 255, 255, 0.9)",
+    dimLineText: "#0f172a",
+    selectionBoxFill: "rgba(16, 185, 129, 0.12)",
+    selectionBoxStroke: "#059669",
+    multiSelectStroke: "#2563eb",
+    alertBadgeText: "#ffffff",
+    exportHeaderBg: "#f8fafc",
+    exportHeaderText: "#0f172a",
+    exportHeaderSubText: "#475569",
+    exportBorder: "#cbd5e1",
   }),
   [THEME_MODES.DARK]: Object.freeze({
     gridBg: "#111827",
@@ -180,6 +358,30 @@ export const THEMES = Object.freeze({
     shelfBtnFill: "#334155",
     shelfBtnText: "#f8fafc",
     shelfText: "#f1f5f9",
+    fixtureDoorFill: "#334155",
+    fixtureDoorStroke: "#cbd5e1",
+    fixtureArcStroke: "rgba(203, 213, 225, 0.65)",
+    fixtureArcFill: "rgba(148, 163, 184, 0.14)",
+    fixtureFireFill: "#450a0a",
+    fixtureFireStroke: "#f87171",
+    fixtureFireClearance: "rgba(248, 113, 113, 0.14)",
+    fixtureCheckoutFill: "#0c4a6e",
+    fixtureCheckoutStroke: "#38bdf8",
+    fixtureStorageFill: "rgba(148, 163, 184, 0.12)",
+    fixtureStorageStroke: "#94a3b8",
+    fixtureText: "#f1f5f9",
+    fixtureSelectedStroke: "#60a5fa",
+    dimLineStroke: "#94a3b8",
+    dimLineTextBg: "rgba(17, 24, 39, 0.9)",
+    dimLineText: "#f1f5f9",
+    selectionBoxFill: "rgba(52, 211, 153, 0.16)",
+    selectionBoxStroke: "#34d399",
+    multiSelectStroke: "#60a5fa",
+    alertBadgeText: "#ffffff",
+    exportHeaderBg: "#0f172a",
+    exportHeaderText: "#f8fafc",
+    exportHeaderSubText: "#94a3b8",
+    exportBorder: "#334155",
   }),
 });
 
@@ -190,6 +392,17 @@ export function getThemeColors(themeMode) {
     (typeof document !== "undefined" ? document.documentElement.dataset.theme : null) ||
     THEME_MODES.LIGHT;
   return THEMES[resolved === THEME_MODES.DARK ? THEME_MODES.DARK : THEME_MODES.LIGHT];
+}
+
+/** Return shelf category color tokens for preset and theme. */
+export function getShelfStyleColors(colorName, themeMode) {
+  const resolvedTheme =
+    themeMode ||
+    (typeof document !== "undefined" ? document.documentElement.dataset.theme : null) ||
+    THEME_MODES.LIGHT;
+  const palette =
+    SHELF_COLOR_THEMES[resolvedTheme === THEME_MODES.DARK ? THEME_MODES.DARK : THEME_MODES.LIGHT];
+  return palette[colorName] || palette[SHELF_COLORS.EMERALD];
 }
 
 export const CANVAS_CONFIG = Object.freeze({
@@ -269,6 +482,30 @@ export const CANVAS_CONFIG = Object.freeze({
   TOUCH_TARGET_PX: 44,
   BUTTON_MIN_W_PX: 52,
   BUTTON_H_PX: 22,
+  EXPIRY_RING_WIDTH_PX: 3.2,
+  ALERT_BADGE_RADIUS_PX: 8,
+  ALERT_BADGE_FONT_PX: 11,
+  FIXTURE_STROKE_WIDTH_PX: 1.5,
+  FIXTURE_SELECTED_STROKE_WIDTH_PX: 2.5,
+  FIXTURE_CORNER_RADIUS_PX: 4,
+  FIXTURE_FONT_SIZE_PX: 10,
+  FIXTURE_DASH: [6, 4],
+  FIRE_CLEARANCE_DASH: [4, 4],
+  DOOR_ARC_STROKE_WIDTH_PX: 1.2,
+  DOOR_LEAF_STROKE_WIDTH_PX: 2.5,
+  DIM_LINE_STROKE_WIDTH_PX: 1.2,
+  DIM_TICK_HALF_PX: 4,
+  DIM_FONT_SIZE_PX: 10,
+  DIM_LABEL_PAD_X: 4,
+  DIM_LABEL_PAD_Y: 2,
+  DIM_MIN_GAP_M: 0.05,
+  MULTI_SELECT_STROKE_WIDTH_PX: 2.8,
+  SELECTION_BOX_DASH: [4, 3],
+  SELECTION_MIN_DRAG_PX: 6,
+  EXPORT_PIXEL_RATIO: 2,
+  EXPORT_PADDING_PX: 20,
+  EXPORT_HEADER_H_PX: 58,
+  EXPORT_LEGEND_H_PX: 68,
 });
 
 export const EXPIRY_STATUS = Object.freeze({
@@ -314,7 +551,32 @@ export const RUNTIME_CONFIG = {
     max_number: 9999,
     shapes: ["rectangle", "circle", "triangle", "capsule"],
     rotations: [0, 90, 180, 270],
+    types: ["standard", "island_fridge", "wall_cooler"],
+    colors: ["emerald", "sky", "teal", "indigo", "violet", "slate"],
+    icons: ["box", "snowflake", "cup", "bread", "bottle", "tag"],
   },
+  fixture_limits: {
+    min_width_m: 0.5,
+    max_width_m: 50.0,
+    min_height_m: 0.5,
+    max_height_m: 50.0,
+    types: ["swing_door", "sliding_door", "fire_exit", "checkout", "storage_zone"],
+    open_sides: ["left", "right", "none"],
+    rotations: [0, 90, 180, 270],
+  },
+  aisle_limits: {
+    default_gap_m: 1.5,
+    min_gap_m: 0.5,
+    max_gap_m: 10.0,
+  },
+  shelf_color_palette: [
+    { name: "emerald", label: "Emerald", hex: "#10b981" },
+    { name: "sky", label: "Sky", hex: "#0ea5e9" },
+    { name: "teal", label: "Teal", hex: "#14b8a6" },
+    { name: "indigo", label: "Indigo", hex: "#6366f1" },
+    { name: "violet", label: "Violet", hex: "#8b5cf6" },
+    { name: "slate", label: "Slate", hex: "#64748b" },
+  ],
   barcode_limits: {
     min_length: 8,
     max_length: 14,

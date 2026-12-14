@@ -12,9 +12,14 @@ from app.constants import (
     DATE_FORMAT,
     ERR_INVALID_BARCODE,
     ERR_INVALID_DATE,
+    ERR_INVALID_FIXTURE_OPEN_SIDE,
+    ERR_INVALID_FIXTURE_TYPE,
     ERR_INVALID_GRID_STEP,
+    ERR_INVALID_SHELF_COLOR,
+    ERR_INVALID_SHELF_ICON,
     ERR_INVALID_SHELF_ROTATION,
     ERR_INVALID_SHELF_SHAPE,
+    ERR_INVALID_SHELF_TYPE,
     ERR_INVALID_TYPE,
     ERR_NUMBER_RANGE,
     ERR_REQUIRED_TEXT,
@@ -23,14 +28,20 @@ from app.constants import (
     ISO_DATE_PATTERN,
     MAX_BARCODE_LENGTH,
     MAX_ID_LENGTH,
+    MAX_LABEL_LENGTH,
     MAX_PRODUCT_POS,
     MAX_SHELF_NUMBER,
     MIN_BARCODE_LENGTH,
     MIN_PRODUCT_POS,
     MIN_SHELF_NUMBER,
     MIN_TEXT_LENGTH,
+    VALID_FIXTURE_OPEN_SIDES,
+    VALID_FIXTURE_TYPES,
+    VALID_SHELF_COLORS,
+    VALID_SHELF_ICONS,
     VALID_SHELF_ROTATIONS,
     VALID_SHELF_SHAPES,
+    VALID_SHELF_TYPES,
 )
 from app.exceptions import ValidationError
 
@@ -177,6 +188,52 @@ def validate_shelf_rotation(value: object) -> int:
     if value not in VALID_SHELF_ROTATIONS:
         raise ValidationError(ERR_INVALID_SHELF_ROTATION.format(value=value))
     return value
+
+
+def _validate_enum_text(value: object, field: str, allowed: tuple[str, ...], err_tmpl: str) -> str:
+    cleaned = validate_text(value, field, TextLimits(MIN_TEXT_LENGTH, MAX_ID_LENGTH))
+    if cleaned not in allowed:
+        raise ValidationError(err_tmpl.format(value=cleaned))
+    return cleaned
+
+
+def validate_shelf_type(value: object) -> str:
+    """Validate supported shelf type."""
+    return _validate_enum_text(value, "shelf_type", VALID_SHELF_TYPES, ERR_INVALID_SHELF_TYPE)
+
+
+def validate_shelf_color(value: object) -> str:
+    """Validate expiry-safe shelf color."""
+    return _validate_enum_text(value, "color", VALID_SHELF_COLORS, ERR_INVALID_SHELF_COLOR)
+
+
+def validate_shelf_icon(value: object) -> str:
+    """Validate supported shelf icon."""
+    return _validate_enum_text(value, "icon", VALID_SHELF_ICONS, ERR_INVALID_SHELF_ICON)
+
+
+def validate_fixture_type(value: object) -> str:
+    """Validate supported store fixture type."""
+    return _validate_enum_text(value, "fixture_type", VALID_FIXTURE_TYPES, ERR_INVALID_FIXTURE_TYPE)
+
+
+def validate_fixture_open_side(value: object) -> str:
+    """Validate fixture door opening side."""
+    return _validate_enum_text(
+        value, "open_side", VALID_FIXTURE_OPEN_SIDES, ERR_INVALID_FIXTURE_OPEN_SIDE
+    )
+
+
+def validate_optional_label(value: object, field_name: str = "label") -> str:
+    """Validate optional stripped label text."""
+    if not isinstance(value, str):
+        raise ValidationError(ERR_INVALID_TYPE.format(field=field_name, expected="string"))
+    cleaned = value.strip()
+    if len(cleaned) > MAX_LABEL_LENGTH:
+        raise ValidationError(
+            ERR_TEXT_LENGTH.format(field=field_name, min_len=0, max_len=MAX_LABEL_LENGTH)
+        )
+    return cleaned
 
 
 def validate_unit_position(value: object, field_name: str = "position") -> float:

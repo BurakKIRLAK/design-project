@@ -3,11 +3,17 @@
 import {
   ALERT_TYPES,
   EXPIRY_STATUS,
+  FIXTURE_TYPES,
   FLOAT_TOLERANCE,
   GRID_SNAP_SCALE,
   MS_PER_DAY,
   PRODUCT_POS_LIMITS,
+  ROTATION_CONFIG,
   RUNTIME_CONFIG,
+  SHELF_COLORS,
+  SHELF_ICONS,
+  SHELF_TYPE_DEFAULTS,
+  SHELF_TYPES,
   TEXT_LIMITS,
   TIME_UNITS,
   UI_TIMERS,
@@ -274,6 +280,96 @@ export function validateStoreForm({ name, location, width, height }) {
   );
 }
 
+/** Return smart color and icon defaults for shelf type. */
+export function getShelfSmartDefaults(shelfType, existingShelves = []) {
+  if (shelfType === SHELF_TYPES.ISLAND_FRIDGE || shelfType === SHELF_TYPES.WALL_COOLER) {
+    const preset = SHELF_TYPE_DEFAULTS[shelfType];
+    return { color: preset.color, icon: preset.icon };
+  }
+  const palette = RUNTIME_CONFIG.shelf_limits.colors || Object.values(SHELF_COLORS);
+  const nextColor = palette[existingShelves.length % palette.length] || SHELF_COLORS.EMERALD;
+  return { color: nextColor, icon: SHELF_ICONS.BOX };
+}
+
+/** Check whether fixture blocks shelf placement. */
+export function isSolidFixture(fixture) {
+  return fixture?.fixture_type !== FIXTURE_TYPES.STORAGE_ZONE;
+}
+
+/** Check whether two rectangles overlap on the floor. */
+export function rectsOverlap(rectA, rectB) {
+  const separatedX =
+    rectA.x + rectA.width <= rectB.x + FLOAT_TOLERANCE ||
+    rectB.x + rectB.width <= rectA.x + FLOAT_TOLERANCE;
+  const separatedY =
+    rectA.y + rectA.height <= rectB.y + FLOAT_TOLERANCE ||
+    rectB.y + rectB.height <= rectA.y + FLOAT_TOLERANCE;
+  return !(separatedX || separatedY);
+}
+
+/** Compute door swing clearance rect matching backend StoreFixture. */
+export function getFixtureClearanceRect(fixture, store) {
+  if (
+    fixture.fixture_type !== FIXTURE_TYPES.SWING_DOOR &&
+    fixture.fixture_type !== FIXTURE_TYPES.FIRE_EXIT
+  ) {
+    return null;
+  }
+  const maxW = store ? store.width : RUNTIME_CONFIG.store_limits.max_width_m;
+  const maxH = store ? store.height : RUNTIME_CONFIG.store_limits.max_height_m;
+  const rotation = Number(fixture.rotation) || 0;
+  let x = fixture.x;
+  let y = fixture.y;
+  let width = fixture.width;
+  let height = fixture.height;
+
+  if (rotation === 0) {
+    y = fixture.y + fixture.height;
+    height = Math.min(fixture.width, Math.max(0, maxH - y));
+  } else if (rotation === ROTATION_CONFIG.HALF_TURN_DEG) {
+    height = Math.min(fixture.width, fixture.y);
+    y = fixture.y - height;
+  } else if (rotation === ROTATION_CONFIG.THREE_QUARTER_TURN_DEG) {
+    x = fixture.x + fixture.width;
+    width = Math.min(fixture.height, Math.max(0, maxW - x));
+  } else {
+    width = Math.min(fixture.height, fixture.x);
+    x = fixture.x - width;
+  }
+
+  if (width <= FLOAT_TOLERANCE || height <= FLOAT_TOLERANCE) {
+    return null;
+  }
+  return { x, y, width, height };
+}
+
+/** Check whether a fixture blocks or warns on a rect. */
+export function checkFixtureConflict(fixture, rect, store) {
+  if (isSolidFixture(fixture) && rectsOverlap(fixture, rect)) {
+    return {
+      blocked: true,
+      warning: null,
+      error: `Overlaps solid fixture (${fixture.label || fixture.fixture_type}).`,
+    };
+  }
+  const clearance = getFixtureClearanceRect(fixture, store);
+  if (!clearance || !rectsOverlap(clearance, rect)) {
+    return { blocked: false, warning: null, error: null };
+  }
+  if (fixture.fixture_type === FIXTURE_TYPES.FIRE_EXIT) {
+    return {
+      blocked: true,
+      warning: null,
+      error: "Blocks fire exit swing clearance.",
+    };
+  }
+  return {
+    blocked: false,
+    warning: `Overlaps swing clearance of door '${fixture.label || fixture.fixture_type}'.`,
+    error: null,
+  };
+}
+
 /** Validate shelf form values against backend limits. */
 export function validateShelfForm({
   shelfNumber,
@@ -284,6 +380,9 @@ export function validateShelfForm({
   height,
   shape,
   rotation,
+  shelfType,
+  color,
+  icon,
   store,
 }) {
   const limits = RUNTIME_CONFIG.shelf_limits;
@@ -313,6 +412,15 @@ export function validateShelfForm({
   }
   if (rotation !== undefined && !limits.rotations.includes(Number(rotation))) {
     return "Shelf rotation must be 0, 90, 180, or 270.";
+  }
+  if (shelfType !== undefined && !limits.types.includes(shelfType)) {
+    return `Shelf type '${shelfType}' is not supported.`;
+  }
+  if (color !== undefined && !limits.colors.includes(color)) {
+    return `Shelf color '${color}' is not supported.`;
+  }
+  if (icon !== undefined && !limits.icons.includes(icon)) {
+    return `Shelf icon '${icon}' is not supported.`;
   }
   if (!store) {
     return "Select a supermarket first.";
@@ -366,7 +474,7 @@ export function findNearestFreeShelfRect(store, sourceShelf, step = RUNTIME_CONF
   return null;
 }
 
-/** Check shelf bounds and overlap inside store. */
+/** Check shelf bounds, shelf overlap, and fixture conflicts. */
 export function validateShelfInStore({ store, shelfNumber, rect }) {
   if (
     rect.x < -FLOAT_TOLERANCE ||
@@ -376,22 +484,145 @@ export function validateShelfInStore({ store, shelfNumber, rect }) {
   ) {
     return `Shelf ${shelfNumber} exceeds store boundaries (${store.width}m × ${store.height}m).`;
   }
-  if (RUNTIME_CONFIG.allow_shelf_overlap) {
-    return null;
+  if (!RUNTIME_CONFIG.allow_shelf_overlap) {
+    for (const other of store.shelves || []) {
+      if (other.shelf_number === shelfNumber) {
+        continue;
+      }
+      if (rectsOverlap(rect, other)) {
+        return `Shelf ${shelfNumber} overlaps shelf ${other.shelf_number}.`;
+      }
+    }
   }
-  for (const other of store.shelves || []) {
-    if (other.shelf_number === shelfNumber) {
-      continue;
+  for (const fixture of store.fixtures || []) {
+    const conflict = checkFixtureConflict(fixture, rect, store);
+    if (conflict.blocked) {
+      return `Shelf ${shelfNumber}: ${conflict.error}`;
     }
-    const separatedX =
-      rect.x + rect.width <= other.x + FLOAT_TOLERANCE ||
-      other.x + other.width <= rect.x + FLOAT_TOLERANCE;
-    const separatedY =
-      rect.y + rect.height <= other.y + FLOAT_TOLERANCE ||
-      other.y + other.height <= rect.y + FLOAT_TOLERANCE;
-    if (!(separatedX || separatedY)) {
-      return `Shelf ${shelfNumber} overlaps shelf ${other.shelf_number}.`;
+  }
+  return null;
+}
+
+/** Check fixture bounds and shelf/solid conflicts inside store. */
+export function validateFixtureInStore({ store, fixtureId = null, fixtureType, rect, rotation = 0 }) {
+  if (
+    rect.x < -FLOAT_TOLERANCE ||
+    rect.y < -FLOAT_TOLERANCE ||
+    rect.x + rect.width > store.width + FLOAT_TOLERANCE ||
+    rect.y + rect.height > store.height + FLOAT_TOLERANCE
+  ) {
+    return `Fixture exceeds store boundaries (${store.width}m × ${store.height}m).`;
+  }
+  const candidate = { ...rect, fixture_type: fixtureType, rotation };
+  if (isSolidFixture(candidate)) {
+    for (const other of store.fixtures || []) {
+      if (other.fixture_id === fixtureId || !isSolidFixture(other)) {
+        continue;
+      }
+      if (rectsOverlap(rect, other)) {
+        return "Fixture overlaps another solid fixture.";
+      }
     }
+  }
+  for (const shelf of store.shelves || []) {
+    const conflict = checkFixtureConflict(candidate, shelf, store);
+    if (conflict.blocked) {
+      return `Fixture conflicts with Shelf #${shelf.shelf_number}.`;
+    }
+  }
+  return null;
+}
+
+/** Validate architectural fixture form against backend limits. */
+export function validateFixtureForm({
+  fixtureId = null,
+  fixtureType,
+  label,
+  x,
+  y,
+  width,
+  height,
+  rotation,
+  openSide,
+  store,
+}) {
+  const limits = RUNTIME_CONFIG.fixture_limits;
+  if (!limits.types.includes(fixtureType)) {
+    return `Fixture type '${fixtureType}' is not supported.`;
+  }
+  if (typeof label === "string" && label.trim().length > TEXT_LIMITS.MAX_LABEL) {
+    return `Label length must not exceed ${TEXT_LIMITS.MAX_LABEL}.`;
+  }
+  const numErr =
+    validateRange(x, "X", 0, RUNTIME_CONFIG.store_limits.max_width_m) ||
+    validateRange(y, "Y", 0, RUNTIME_CONFIG.store_limits.max_height_m) ||
+    validateRange(width, "Width", limits.min_width_m, limits.max_width_m) ||
+    validateRange(height, "Height", limits.min_height_m, limits.max_height_m);
+  if (numErr) {
+    return numErr;
+  }
+  if (!limits.rotations.includes(Number(rotation))) {
+    return "Fixture rotation must be 0, 90, 180, or 270.";
+  }
+  if (!limits.open_sides.includes(openSide)) {
+    return `Open side '${openSide}' is not supported.`;
+  }
+  if (!store) {
+    return "Select a supermarket first.";
+  }
+  return validateFixtureInStore({
+    store,
+    fixtureId,
+    fixtureType,
+    rect: { x: Number(x), y: Number(y), width: Number(width), height: Number(height) },
+    rotation: Number(rotation),
+  });
+}
+
+/** Validate shelf template payload against backend limits. */
+export function validateTemplateForm({ name, width, height, shape, shelfType, color, icon }) {
+  const limits = RUNTIME_CONFIG.shelf_limits;
+  const err =
+    validateTextField(name, "Template name", TEXT_LIMITS.MIN_TEXT, TEXT_LIMITS.MAX_LABEL) ||
+    validateRange(width, "Width", limits.min_width_m, limits.max_width_m) ||
+    validateRange(height, "Height", limits.min_height_m, limits.max_height_m);
+  if (err) {
+    return err;
+  }
+  if (!limits.shapes.includes(shape)) {
+    return `Shelf shape '${shape}' is not supported.`;
+  }
+  if (!limits.types.includes(shelfType)) {
+    return `Shelf type '${shelfType}' is not supported.`;
+  }
+  if (!limits.colors.includes(color)) {
+    return `Shelf color '${color}' is not supported.`;
+  }
+  if (!limits.icons.includes(icon)) {
+    return `Shelf icon '${icon}' is not supported.`;
+  }
+  return null;
+}
+
+/** Validate store clone name and location. */
+export function validateCloneForm({ name, location }) {
+  return (
+    validateTextField(name, "Store name", TEXT_LIMITS.MIN_TEXT, TEXT_LIMITS.MAX_NAME) ||
+    validateTextField(location, "Location", TEXT_LIMITS.MIN_TEXT, TEXT_LIMITS.MAX_LOCATION)
+  );
+}
+
+/** Validate configurable min and max aisle gaps. */
+export function validateAisleGaps(minGapM, maxGapM) {
+  const limits = RUNTIME_CONFIG.aisle_limits;
+  const err =
+    validateRange(minGapM, "Min aisle gap", limits.min_gap_m, limits.max_gap_m) ||
+    validateRange(maxGapM, "Max aisle gap", limits.min_gap_m, limits.max_gap_m);
+  if (err) {
+    return err;
+  }
+  if (Number(minGapM) > Number(maxGapM)) {
+    return "Min aisle gap cannot exceed max aisle gap.";
   }
   return null;
 }

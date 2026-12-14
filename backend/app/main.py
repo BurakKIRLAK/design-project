@@ -23,6 +23,7 @@ from app.routes.auth import router as auth_router
 from app.routes.demo import router as demo_router
 from app.routes.stores import router as stores_router
 from app.routes.system import router as system_router
+from app.routes.templates import router as templates_router
 from app.services.store_service import StoreLockRegistry
 from app.settings import Settings, get_settings
 from app.storage.database import DatabaseManager
@@ -89,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(demo_router)
     application.include_router(stores_router)
+    application.include_router(templates_router)
 
     return application
 

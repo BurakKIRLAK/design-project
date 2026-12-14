@@ -14,13 +14,19 @@ from app.dependencies import (
 )
 from app.schemas import (
     DeleteResponse,
+    FixtureCreate,
+    FixtureResponse,
+    FixtureUpdate,
     ProductCreate,
     ProductResponse,
     ProductSearchResponse,
     ProductUpdate,
+    ShelfBatchLayoutRequest,
+    ShelfBatchLayoutResponse,
     ShelfCreate,
     ShelfResponse,
     ShelfUpdate,
+    SupermarketCloneRequest,
     SupermarketCreate,
     SupermarketListResponse,
     SupermarketResponse,
@@ -28,6 +34,7 @@ from app.schemas import (
 )
 from app.services.store_service import (
     ActorContext,
+    FixtureTarget,
     ProductTarget,
     ShelfTarget,
     StoreService,
@@ -96,6 +103,21 @@ async def delete_store(
 
 
 @router.post(
+    "/{supermarket_id}/clone",
+    response_model=SupermarketResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def clone_store(
+    supermarket_id: str,
+    payload: SupermarketCloneRequest,
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    service: Annotated[StoreService, Depends(get_store_service)],
+) -> SupermarketResponse:
+    """Clone store layout and optional products."""
+    return await service.clone_store(StoreTarget(actor, supermarket_id), payload)
+
+
+@router.post(
     "/{supermarket_id}/shelves",
     response_model=ShelfResponse,
     status_code=status.HTTP_201_CREATED,
@@ -110,6 +132,17 @@ async def add_shelf(
     return await service.add_shelf(StoreTarget(actor, supermarket_id), payload)
 
 
+@router.patch("/{supermarket_id}/shelves/batch-layout", response_model=ShelfBatchLayoutResponse)
+async def batch_update_shelves(
+    supermarket_id: str,
+    payload: ShelfBatchLayoutRequest,
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    service: Annotated[StoreService, Depends(get_store_service)],
+) -> ShelfBatchLayoutResponse:
+    """Move or rotate multiple shelves atomically."""
+    return await service.batch_update_shelves(StoreTarget(actor, supermarket_id), payload)
+
+
 @router.patch("/{supermarket_id}/shelves/{shelf_number}", response_model=ShelfResponse)
 async def update_shelf(
     supermarket_id: str,
@@ -118,7 +151,7 @@ async def update_shelf(
     actor: Annotated[ActorContext, Depends(get_current_actor)],
     service: Annotated[StoreService, Depends(get_store_service)],
 ) -> ShelfResponse:
-    """Move, resize, or relabel shelf."""
+    """Move, resize, restyle, or relabel shelf."""
     return await service.update_shelf(ShelfTarget(actor, supermarket_id, shelf_number), payload)
 
 
@@ -132,6 +165,44 @@ async def delete_shelf(
 ) -> DeleteResponse:
     """Delete shelf from supermarket."""
     return await service.delete_shelf(ShelfTarget(actor, supermarket_id, shelf_number), force=force)
+
+
+@router.post(
+    "/{supermarket_id}/fixtures",
+    response_model=FixtureResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_fixture(
+    supermarket_id: str,
+    payload: FixtureCreate,
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    service: Annotated[StoreService, Depends(get_store_service)],
+) -> FixtureResponse:
+    """Add architectural fixture to supermarket."""
+    return await service.add_fixture(StoreTarget(actor, supermarket_id), payload)
+
+
+@router.patch("/{supermarket_id}/fixtures/{fixture_id}", response_model=FixtureResponse)
+async def update_fixture(
+    supermarket_id: str,
+    fixture_id: str,
+    payload: FixtureUpdate,
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    service: Annotated[StoreService, Depends(get_store_service)],
+) -> FixtureResponse:
+    """Update architectural fixture."""
+    return await service.update_fixture(FixtureTarget(actor, supermarket_id, fixture_id), payload)
+
+
+@router.delete("/{supermarket_id}/fixtures/{fixture_id}", response_model=DeleteResponse)
+async def delete_fixture(
+    supermarket_id: str,
+    fixture_id: str,
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    service: Annotated[StoreService, Depends(get_store_service)],
+) -> DeleteResponse:
+    """Delete architectural fixture."""
+    return await service.delete_fixture(FixtureTarget(actor, supermarket_id, fixture_id))
 
 
 @router.get("/{supermarket_id}/products/search", response_model=ProductSearchResponse)

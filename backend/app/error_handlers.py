@@ -36,7 +36,9 @@ from app.exceptions import (
     DemoLimitReachedError,
     DemoSessionGoneError,
     DuplicateBarcodeError,
+    DuplicateFixtureError,
     DuplicateShelfError,
+    DuplicateTemplateError,
     DuplicateUsernameError,
     ItemNotFoundError,
     OverlapError,
@@ -156,6 +158,8 @@ def register_error_handlers(app: FastAPI) -> None:
         DuplicateShelfError,
         DuplicateBarcodeError,
         DuplicateUsernameError,
+        DuplicateFixtureError,
+        DuplicateTemplateError,
         ShelfNotEmptyError,
     ):
         app.add_exception_handler(conflict_exc, _handle_conflict_error)

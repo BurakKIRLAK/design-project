@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from types import TracebackType
 from typing import Protocol, TypeVar
 
@@ -11,14 +12,22 @@ from app.constants import ERR_ITEM_NOT_FOUND, ERR_UNAUTHORIZED
 from app.exceptions import AuthenticationError, ItemNotFoundError
 from app.models import (
     Dimensions,
+    FixtureUpdateSpec,
     FloorRect,
     Product,
     ProductUpdateSpec,
     Shelf,
+    ShelfLayoutItemSpec,
+    StoreFixture,
     Supermarket,
     User,
 )
-from app.schemas import DemoStatusResponse, ShelfUpdate, SupermarketUpdate
+from app.schemas import (
+    DemoStatusResponse,
+    FixtureUpdate,
+    ShelfUpdate,
+    SupermarketUpdate,
+)
 from app.storage.demo_store import DemoSession
 from app.storage.store_repository import StoreProductRef
 
@@ -62,7 +71,19 @@ class StoreRepositoryProtocol(Protocol):
 
     async def update_shelf(self, supermarket_id: str, shelf: Shelf) -> Shelf: ...
 
+    async def batch_update_shelves(
+        self, supermarket_id: str, shelves: list[Shelf]
+    ) -> list[Shelf]: ...
+
+    async def clone_supermarket(self, store: Supermarket, owner_user_id: str) -> Supermarket: ...
+
     async def remove_shelf(self, supermarket_id: str, shelf_number: int, force: bool) -> None: ...
+
+    async def add_fixture(self, supermarket_id: str, fixture: StoreFixture) -> StoreFixture: ...
+
+    async def update_fixture(self, supermarket_id: str, fixture: StoreFixture) -> StoreFixture: ...
+
+    async def delete_fixture(self, supermarket_id: str, fixture_id: str) -> None: ...
 
     async def add_product(self, ref: StoreProductRef) -> Product: ...
 
@@ -138,6 +159,42 @@ class ProductTarget:
         self.product_id = product_id
 
 
+class FixtureTarget:
+    """Target fixture reference for actor."""
+
+    def __init__(self, actor: ActorContext, supermarket_id: str, fixture_id: str) -> None:
+        self.actor = actor
+        self.supermarket_id = supermarket_id
+        self.fixture_id = fixture_id
+
+
+@dataclass(frozen=True)
+class ShelfOpResult:
+    """Shelf mutation outcome with warnings."""
+
+    shelf: Shelf
+    warnings: list[str]
+
+
+@dataclass(frozen=True)
+class BatchLayoutResult:
+    """Batch shelf layout outcome with warnings."""
+
+    shelves: list[Shelf]
+    warnings: list[str]
+
+
+@dataclass(frozen=True)
+class CloneStoreSpec:
+    """Parameters for store cloning."""
+
+    new_store_id: str
+    name: str
+    location: str
+    include_products: bool
+    id_generator: Callable[[], str]
+
+
 class StoreLockRegistry:
     """Per-owner async locks for SQLite writes."""
 
@@ -175,15 +232,33 @@ class StoreBackendProtocol(Protocol):
 
     async def delete_store(self, target: StoreTarget) -> DemoStatusResponse | None: ...
 
+    async def clone_store(
+        self, target: StoreTarget, spec: CloneStoreSpec
+    ) -> tuple[Supermarket, DemoStatusResponse | None]: ...
+
     async def add_shelf(
         self, target: StoreTarget, shelf: Shelf
-    ) -> tuple[Shelf, DemoStatusResponse | None]: ...
+    ) -> tuple[ShelfOpResult, DemoStatusResponse | None]: ...
 
     async def update_shelf(
         self, target: ShelfTarget, payload: ShelfUpdate
-    ) -> tuple[Shelf, DemoStatusResponse | None]: ...
+    ) -> tuple[ShelfOpResult, DemoStatusResponse | None]: ...
+
+    async def batch_update_shelves(
+        self, target: StoreTarget, updates: list[ShelfLayoutItemSpec]
+    ) -> tuple[BatchLayoutResult, DemoStatusResponse | None]: ...
 
     async def delete_shelf(self, target: ShelfTarget, force: bool) -> DemoStatusResponse | None: ...
+
+    async def add_fixture(
+        self, target: StoreTarget, fixture: StoreFixture
+    ) -> tuple[StoreFixture, DemoStatusResponse | None]: ...
+
+    async def update_fixture(
+        self, target: FixtureTarget, payload: FixtureUpdate
+    ) -> tuple[StoreFixture, DemoStatusResponse | None]: ...
+
+    async def delete_fixture(self, target: FixtureTarget) -> DemoStatusResponse | None: ...
 
     async def add_product(
         self, target: StoreTarget, product: Product
@@ -229,7 +304,34 @@ def apply_shelf_updates(store: Supermarket, shelf_number: int, payload: ShelfUpd
         shelf.shape = payload.shape
     if payload.rotation is not None:
         shelf.rotation = payload.rotation
+    if payload.shelf_type is not None:
+        shelf.shelf_type = payload.shelf_type
+    if payload.color is not None:
+        shelf.color = payload.color
+    if payload.icon is not None:
+        shelf.icon = payload.icon
     return shelf
+
+
+def build_fixture_update_spec(payload: FixtureUpdate) -> FixtureUpdateSpec:
+    """Convert FixtureUpdate schema into domain spec."""
+    rect = (
+        None
+        if payload.rect is None
+        else FloorRect(
+            x=payload.rect.x,
+            y=payload.rect.y,
+            width=payload.rect.width,
+            height=payload.rect.height,
+        )
+    )
+    return FixtureUpdateSpec(
+        fixture_type=payload.fixture_type,
+        label=payload.label,
+        rect=rect,
+        rotation=payload.rotation,
+        open_side=payload.open_side,
+    )
 
 
 class DemoStoreBackend:
@@ -288,26 +390,64 @@ class DemoStoreBackend:
         _, status = await self._run_mutation(target.actor, _op)
         return status
 
+    async def clone_store(
+        self, target: StoreTarget, spec: CloneStoreSpec
+    ) -> tuple[Supermarket, DemoStatusResponse | None]:
+        """Clone demo supermarket in RAM."""
+
+        def _op(session: DemoSession) -> Supermarket:
+            source = self._get_store(session, target.supermarket_id)
+            cloned = source.clone_for_store(
+                new_store_id=spec.new_store_id,
+                name=spec.name,
+                location=spec.location,
+                include_products=spec.include_products,
+                id_generator=spec.id_generator,
+            )
+            session.stores[cloned.supermarket_id] = cloned
+            return cloned
+
+        return await self._run_mutation(target.actor, _op)
+
     async def add_shelf(
         self, target: StoreTarget, shelf: Shelf
-    ) -> tuple[Shelf, DemoStatusResponse | None]:
+    ) -> tuple[ShelfOpResult, DemoStatusResponse | None]:
         """Add shelf to demo supermarket."""
 
-        def _op(session: DemoSession) -> Shelf:
+        def _op(session: DemoSession) -> ShelfOpResult:
             store = self._get_store(session, target.supermarket_id)
             store.add_shelf(shelf)
-            return shelf
+            return ShelfOpResult(shelf=shelf, warnings=store.get_shelf_warnings(shelf.shelf_number))
 
         return await self._run_mutation(target.actor, _op)
 
     async def update_shelf(
         self, target: ShelfTarget, payload: ShelfUpdate
-    ) -> tuple[Shelf, DemoStatusResponse | None]:
+    ) -> tuple[ShelfOpResult, DemoStatusResponse | None]:
         """Update shelf inside demo supermarket."""
 
-        def _op(session: DemoSession) -> Shelf:
+        def _op(session: DemoSession) -> ShelfOpResult:
             store = self._get_store(session, target.supermarket_id)
-            return apply_shelf_updates(store, target.shelf_number, payload)
+            updated = apply_shelf_updates(store, target.shelf_number, payload)
+            return ShelfOpResult(
+                shelf=updated,
+                warnings=store.get_shelf_warnings(updated.shelf_number),
+            )
+
+        return await self._run_mutation(target.actor, _op)
+
+    async def batch_update_shelves(
+        self, target: StoreTarget, updates: list[ShelfLayoutItemSpec]
+    ) -> tuple[BatchLayoutResult, DemoStatusResponse | None]:
+        """Apply batch shelf layout atomically in RAM."""
+
+        def _op(session: DemoSession) -> BatchLayoutResult:
+            store = self._get_store(session, target.supermarket_id)
+            updated = store.apply_batch_shelf_layout(updates)
+            warnings = [
+                msg for shelf in updated for msg in store.get_shelf_warnings(shelf.shelf_number)
+            ]
+            return BatchLayoutResult(shelves=updated, warnings=warnings)
 
         return await self._run_mutation(target.actor, _op)
 
@@ -317,6 +457,39 @@ class DemoStoreBackend:
         def _op(session: DemoSession) -> None:
             store = self._get_store(session, target.supermarket_id)
             store.remove_shelf(target.shelf_number, force=force)
+
+        _, status = await self._run_mutation(target.actor, _op)
+        return status
+
+    async def add_fixture(
+        self, target: StoreTarget, fixture: StoreFixture
+    ) -> tuple[StoreFixture, DemoStatusResponse | None]:
+        """Add fixture to demo supermarket."""
+
+        def _op(session: DemoSession) -> StoreFixture:
+            store = self._get_store(session, target.supermarket_id)
+            store.add_fixture(fixture)
+            return fixture
+
+        return await self._run_mutation(target.actor, _op)
+
+    async def update_fixture(
+        self, target: FixtureTarget, payload: FixtureUpdate
+    ) -> tuple[StoreFixture, DemoStatusResponse | None]:
+        """Update fixture inside demo supermarket."""
+
+        def _op(session: DemoSession) -> StoreFixture:
+            store = self._get_store(session, target.supermarket_id)
+            return store.update_fixture(target.fixture_id, build_fixture_update_spec(payload))
+
+        return await self._run_mutation(target.actor, _op)
+
+    async def delete_fixture(self, target: FixtureTarget) -> DemoStatusResponse | None:
+        """Delete fixture from demo supermarket."""
+
+        def _op(session: DemoSession) -> None:
+            store = self._get_store(session, target.supermarket_id)
+            store.remove_fixture(target.fixture_id)
 
         _, status = await self._run_mutation(target.actor, _op)
         return status
@@ -457,31 +630,75 @@ class SqlStoreBackend:
         )
         return None
 
-    async def add_shelf(
-        self, target: StoreTarget, shelf: Shelf
-    ) -> tuple[Shelf, DemoStatusResponse | None]:
-        """Add validated shelf to SQLite."""
+    async def clone_store(
+        self, target: StoreTarget, spec: CloneStoreSpec
+    ) -> tuple[Supermarket, DemoStatusResponse | None]:
+        """Clone owned supermarket in SQLite."""
 
-        async def _persist(owner_id: str) -> Shelf:
-            store = await self._get_owned_store(target.supermarket_id, owner_id)
-            store.add_shelf(shelf)
-            return await self._store_repo.add_shelf(target.supermarket_id, shelf)
+        async def _persist(owner_id: str) -> Supermarket:
+            source = await self._get_owned_store(target.supermarket_id, owner_id)
+            cloned = source.clone_for_store(
+                new_store_id=spec.new_store_id,
+                name=spec.name,
+                location=spec.location,
+                include_products=spec.include_products,
+                id_generator=spec.id_generator,
+            )
+            return await self._store_repo.clone_supermarket(cloned, owner_id)
 
         created = await self._run_mutation(target.actor, _persist)
         return created, None
 
+    async def add_shelf(
+        self, target: StoreTarget, shelf: Shelf
+    ) -> tuple[ShelfOpResult, DemoStatusResponse | None]:
+        """Add validated shelf to SQLite."""
+
+        async def _persist(owner_id: str) -> ShelfOpResult:
+            store = await self._get_owned_store(target.supermarket_id, owner_id)
+            store.add_shelf(shelf)
+            created = await self._store_repo.add_shelf(target.supermarket_id, shelf)
+            return ShelfOpResult(
+                shelf=created,
+                warnings=store.get_shelf_warnings(created.shelf_number),
+            )
+
+        result = await self._run_mutation(target.actor, _persist)
+        return result, None
+
     async def update_shelf(
         self, target: ShelfTarget, payload: ShelfUpdate
-    ) -> tuple[Shelf, DemoStatusResponse | None]:
+    ) -> tuple[ShelfOpResult, DemoStatusResponse | None]:
         """Update shelf in SQLite."""
 
-        async def _persist(owner_id: str) -> Shelf:
+        async def _persist(owner_id: str) -> ShelfOpResult:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             updated = apply_shelf_updates(store, target.shelf_number, payload)
-            return await self._store_repo.update_shelf(target.supermarket_id, updated)
+            saved = await self._store_repo.update_shelf(target.supermarket_id, updated)
+            return ShelfOpResult(
+                shelf=saved,
+                warnings=store.get_shelf_warnings(saved.shelf_number),
+            )
 
-        updated = await self._run_mutation(target.actor, _persist)
-        return updated, None
+        result = await self._run_mutation(target.actor, _persist)
+        return result, None
+
+    async def batch_update_shelves(
+        self, target: StoreTarget, updates: list[ShelfLayoutItemSpec]
+    ) -> tuple[BatchLayoutResult, DemoStatusResponse | None]:
+        """Apply batch shelf layout atomically in SQLite."""
+
+        async def _persist(owner_id: str) -> BatchLayoutResult:
+            store = await self._get_owned_store(target.supermarket_id, owner_id)
+            updated = store.apply_batch_shelf_layout(updates)
+            saved = await self._store_repo.batch_update_shelves(target.supermarket_id, updated)
+            warnings = [
+                msg for shelf in saved for msg in store.get_shelf_warnings(shelf.shelf_number)
+            ]
+            return BatchLayoutResult(shelves=saved, warnings=warnings)
+
+        result = await self._run_mutation(target.actor, _persist)
+        return result, None
 
     async def delete_shelf(self, target: ShelfTarget, force: bool) -> DemoStatusResponse | None:
         """Delete shelf from SQLite."""
@@ -490,6 +707,43 @@ class SqlStoreBackend:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             store.remove_shelf(target.shelf_number, force=force)
             await self._store_repo.remove_shelf(target.supermarket_id, target.shelf_number, force)
+
+        await self._run_mutation(target.actor, _persist)
+        return None
+
+    async def add_fixture(
+        self, target: StoreTarget, fixture: StoreFixture
+    ) -> tuple[StoreFixture, DemoStatusResponse | None]:
+        """Add fixture to SQLite store."""
+
+        async def _persist(owner_id: str) -> StoreFixture:
+            store = await self._get_owned_store(target.supermarket_id, owner_id)
+            store.add_fixture(fixture)
+            return await self._store_repo.add_fixture(target.supermarket_id, fixture)
+
+        created = await self._run_mutation(target.actor, _persist)
+        return created, None
+
+    async def update_fixture(
+        self, target: FixtureTarget, payload: FixtureUpdate
+    ) -> tuple[StoreFixture, DemoStatusResponse | None]:
+        """Update fixture in SQLite store."""
+
+        async def _persist(owner_id: str) -> StoreFixture:
+            store = await self._get_owned_store(target.supermarket_id, owner_id)
+            updated = store.update_fixture(target.fixture_id, build_fixture_update_spec(payload))
+            return await self._store_repo.update_fixture(target.supermarket_id, updated)
+
+        updated = await self._run_mutation(target.actor, _persist)
+        return updated, None
+
+    async def delete_fixture(self, target: FixtureTarget) -> DemoStatusResponse | None:
+        """Delete fixture from SQLite store."""
+
+        async def _persist(owner_id: str) -> None:
+            store = await self._get_owned_store(target.supermarket_id, owner_id)
+            store.remove_fixture(target.fixture_id)
+            await self._store_repo.delete_fixture(target.supermarket_id, target.fixture_id)
 
         await self._run_mutation(target.actor, _persist)
         return None

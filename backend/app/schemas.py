@@ -8,10 +8,16 @@ from typing import Annotated
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from app.constants import (
+    DEFAULT_FIXTURE_OPEN_SIDE,
     DEFAULT_PRODUCT_POS_X,
     DEFAULT_PRODUCT_POS_Y,
+    DEFAULT_SHELF_COLOR,
+    DEFAULT_SHELF_ICON,
     DEFAULT_SHELF_ROTATION,
     DEFAULT_SHELF_SHAPE,
+    DEFAULT_SHELF_TYPE,
+    MAX_FIXTURE_HEIGHT_M,
+    MAX_FIXTURE_WIDTH_M,
     MAX_ID_LENGTH,
     MAX_LABEL_LENGTH,
     MAX_LOCATION_LENGTH,
@@ -24,6 +30,8 @@ from app.constants import (
     MAX_STORE_WIDTH_M,
     MAX_USERNAME_LENGTH,
     MIN_COORDINATE_M,
+    MIN_FIXTURE_HEIGHT_M,
+    MIN_FIXTURE_WIDTH_M,
     MIN_PASSWORD_LENGTH,
     MIN_SHELF_HEIGHT_M,
     MIN_SHELF_NUMBER,
@@ -37,8 +45,13 @@ from app.constants import (
 from app.utils import (
     normalize_barcode,
     parse_iso_date,
+    validate_fixture_open_side,
+    validate_fixture_type,
+    validate_shelf_color,
+    validate_shelf_icon,
     validate_shelf_rotation,
     validate_shelf_shape,
+    validate_shelf_type,
     validate_unit_position,
 )
 
@@ -46,6 +59,11 @@ StrictIsoDate = Annotated[date, BeforeValidator(parse_iso_date)]
 NormalizedBarcode = Annotated[str, BeforeValidator(normalize_barcode)]
 ShelfShape = Annotated[str, BeforeValidator(validate_shelf_shape)]
 ShelfRotation = Annotated[int, BeforeValidator(validate_shelf_rotation)]
+ShelfType = Annotated[str, BeforeValidator(validate_shelf_type)]
+ShelfColor = Annotated[str, BeforeValidator(validate_shelf_color)]
+ShelfIcon = Annotated[str, BeforeValidator(validate_shelf_icon)]
+FixtureType = Annotated[str, BeforeValidator(validate_fixture_type)]
+FixtureOpenSide = Annotated[str, BeforeValidator(validate_fixture_open_side)]
 UnitCoordinate = Annotated[float, BeforeValidator(validate_unit_position)]
 
 
@@ -89,8 +107,16 @@ class StoreLimitsSchema(BaseModel):
     max_height_m: float
 
 
+class ShelfColorPresetSchema(BaseModel):
+    """Expiry-safe shelf color preset."""
+
+    name: str
+    label: str
+    hex: str
+
+
 class ShelfLimitsSchema(BaseModel):
-    """Shelf size and number bounds."""
+    """Shelf size, style, and number bounds."""
 
     min_width_m: float
     max_width_m: float
@@ -100,6 +126,29 @@ class ShelfLimitsSchema(BaseModel):
     max_number: int
     shapes: list[str]
     rotations: list[int]
+    types: list[str]
+    colors: list[str]
+    icons: list[str]
+
+
+class FixtureLimitsSchema(BaseModel):
+    """Architectural fixture limits and enums."""
+
+    min_width_m: float
+    max_width_m: float
+    min_height_m: float
+    max_height_m: float
+    types: list[str]
+    open_sides: list[str]
+    rotations: list[int]
+
+
+class AisleLimitsSchema(BaseModel):
+    """Aisle gap limits in meters."""
+
+    default_gap_m: float
+    min_gap_m: float
+    max_gap_m: float
 
 
 class BarcodeLimitsSchema(BaseModel):
@@ -126,6 +175,9 @@ class ConfigResponse(BaseModel):
     expiry_warning_days: int
     store_limits: StoreLimitsSchema
     shelf_limits: ShelfLimitsSchema
+    fixture_limits: FixtureLimitsSchema
+    aisle_limits: AisleLimitsSchema
+    shelf_color_palette: list[ShelfColorPresetSchema]
     barcode_limits: BarcodeLimitsSchema
     demo_limits: DemoLimitsSchema
 
@@ -230,6 +282,9 @@ class ShelfCreate(BaseModel):
     rect: FloorRectSchema
     shape: ShelfShape = DEFAULT_SHELF_SHAPE
     rotation: ShelfRotation = DEFAULT_SHELF_ROTATION
+    shelf_type: ShelfType = DEFAULT_SHELF_TYPE
+    color: ShelfColor = DEFAULT_SHELF_COLOR
+    icon: ShelfIcon = DEFAULT_SHELF_ICON
 
 
 class ShelfUpdate(BaseModel):
@@ -239,6 +294,9 @@ class ShelfUpdate(BaseModel):
     rect: FloorRectSchema | None = None
     shape: ShelfShape | None = None
     rotation: ShelfRotation | None = None
+    shelf_type: ShelfType | None = None
+    color: ShelfColor | None = None
+    icon: ShelfIcon | None = None
 
 
 class ShelfResponse(BaseModel):
@@ -254,7 +312,122 @@ class ShelfResponse(BaseModel):
     height: float
     shape: str = DEFAULT_SHELF_SHAPE
     rotation: int = DEFAULT_SHELF_ROTATION
+    shelf_type: str = DEFAULT_SHELF_TYPE
+    color: str = DEFAULT_SHELF_COLOR
+    icon: str = DEFAULT_SHELF_ICON
     products: list[ProductResponse] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    demo_status: DemoStatusResponse | None = None
+
+
+class ShelfBatchLayoutItem(BaseModel):
+    """Single shelf position in batch layout."""
+
+    shelf_number: int = Field(ge=MIN_SHELF_NUMBER, le=MAX_SHELF_NUMBER)
+    rect: FloorRectSchema
+    rotation: ShelfRotation | None = None
+
+
+class ShelfBatchLayoutRequest(BaseModel):
+    """Atomic batch layout update payload."""
+
+    shelves: list[ShelfBatchLayoutItem] = Field(min_length=1)
+
+
+class ShelfBatchLayoutResponse(BaseModel):
+    """Batch layout update response payload."""
+
+    shelves: list[ShelfResponse] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    demo_status: DemoStatusResponse | None = None
+
+
+class FixtureRectSchema(BaseModel):
+    """2D fixture floor rectangle."""
+
+    x: float = Field(ge=MIN_COORDINATE_M, le=MAX_STORE_WIDTH_M)
+    y: float = Field(ge=MIN_COORDINATE_M, le=MAX_STORE_HEIGHT_M)
+    width: float = Field(ge=MIN_FIXTURE_WIDTH_M, le=MAX_FIXTURE_WIDTH_M)
+    height: float = Field(ge=MIN_FIXTURE_HEIGHT_M, le=MAX_FIXTURE_HEIGHT_M)
+
+
+class FixtureCreate(BaseModel):
+    """Create store fixture request payload."""
+
+    fixture_type: FixtureType
+    label: str = Field(default="", max_length=MAX_LABEL_LENGTH)
+    rect: FixtureRectSchema
+    rotation: ShelfRotation = DEFAULT_SHELF_ROTATION
+    open_side: FixtureOpenSide = DEFAULT_FIXTURE_OPEN_SIDE
+
+
+class FixtureUpdate(BaseModel):
+    """Update store fixture request payload."""
+
+    fixture_type: FixtureType | None = None
+    label: str | None = Field(default=None, max_length=MAX_LABEL_LENGTH)
+    rect: FixtureRectSchema | None = None
+    rotation: ShelfRotation | None = None
+    open_side: FixtureOpenSide | None = None
+
+
+class FixtureResponse(BaseModel):
+    """Store fixture API response payload."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    fixture_id: str
+    fixture_type: str
+    label: str
+    x: float
+    y: float
+    width: float
+    height: float
+    rotation: int
+    open_side: str
+    demo_status: DemoStatusResponse | None = None
+
+
+class SupermarketCloneRequest(BaseModel):
+    """Clone supermarket request payload."""
+
+    name: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_NAME_LENGTH)
+    location: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_LOCATION_LENGTH)
+    include_products: bool = True
+
+
+class ShelfTemplateCreate(BaseModel):
+    """Create shelf template request payload."""
+
+    name: str = Field(min_length=MIN_TEXT_LENGTH, max_length=MAX_LABEL_LENGTH)
+    width: float = Field(ge=MIN_SHELF_WIDTH_M, le=MAX_SHELF_WIDTH_M)
+    height: float = Field(ge=MIN_SHELF_HEIGHT_M, le=MAX_SHELF_HEIGHT_M)
+    shape: ShelfShape = DEFAULT_SHELF_SHAPE
+    shelf_type: ShelfType = DEFAULT_SHELF_TYPE
+    color: ShelfColor = DEFAULT_SHELF_COLOR
+    icon: ShelfIcon = DEFAULT_SHELF_ICON
+
+
+class ShelfTemplateResponse(BaseModel):
+    """Shelf template API response payload."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    template_id: str
+    name: str
+    width: float
+    height: float
+    shape: str
+    shelf_type: str
+    color: str
+    icon: str
+    demo_status: DemoStatusResponse | None = None
+
+
+class ShelfTemplateListResponse(BaseModel):
+    """Shelf template collection response payload."""
+
+    templates: list[ShelfTemplateResponse] = Field(default_factory=list)
     demo_status: DemoStatusResponse | None = None
 
 
@@ -269,6 +442,8 @@ class SupermarketResponse(BaseModel):
     width: float
     height: float
     shelves: list[ShelfResponse] = Field(default_factory=list)
+    fixtures: list[FixtureResponse] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     demo_status: DemoStatusResponse | None = None
 
 

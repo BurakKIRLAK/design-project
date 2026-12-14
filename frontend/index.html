@@ -60,6 +60,41 @@
             <span class="btn-label-desktop">New Store</span>
           </button>
 
+          <button id="btn-clone-store" type="button" class="btn btn-secondary" title="Clone store">
+            <svg
+              class="ui-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+            <span class="btn-label-desktop">Clone</span>
+          </button>
+
+          <button id="btn-export-png" type="button" class="btn btn-secondary" title="Preview &amp; Export PNG">
+            <svg
+              class="ui-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span class="btn-label-desktop">Export</span>
+          </button>
+
           <button id="btn-auth-action" type="button" class="btn btn-secondary">
             <svg
               class="ui-icon"
@@ -193,6 +228,29 @@
           <div id="map-hud-chip" class="map-hud-chip" hidden></div>
           <div id="map-saving-pill" class="map-saving-pill" hidden>Saving...</div>
 
+          <div id="align-tools-bar" class="floating-subbar" role="toolbar" aria-label="Multi-Select Alignment" hidden>
+            <span id="align-count-badge" class="meta-pill">0 selected</span>
+            <button type="button" class="btn btn-secondary btn-compact" data-align="align-top">Top</button>
+            <button type="button" class="btn btn-secondary btn-compact" data-align="align-bottom">Bottom</button>
+            <button type="button" class="btn btn-secondary btn-compact" data-align="align-left">Left</button>
+            <button type="button" class="btn btn-secondary btn-compact" data-align="align-center-y">Center</button>
+            <button type="button" class="btn btn-secondary btn-compact" data-align="equalize-h">Gap H</button>
+            <button type="button" class="btn btn-secondary btn-compact" data-align="equalize-v">Gap V</button>
+            <button id="btn-clear-multi-select" type="button" class="btn btn-secondary btn-compact">Clear</button>
+          </div>
+
+          <div id="edit-tools-bar" class="floating-subbar" role="toolbar" aria-label="Edit Tools" hidden>
+            <button id="btn-add-fixture" type="button" class="btn btn-secondary btn-compact">+ Fixture</button>
+            <button id="btn-templates-open" type="button" class="btn btn-secondary btn-compact">Templates</button>
+            <button id="btn-auto-layout-open" type="button" class="btn btn-secondary btn-compact">Auto-Layout</button>
+            <button id="btn-multi-select" type="button" class="btn btn-secondary btn-compact" aria-pressed="false">
+              Multi-Select
+            </button>
+            <button id="btn-brush-mode" type="button" class="btn btn-secondary btn-compact" aria-pressed="false" title="Sticky active shelf style">
+              Brush
+            </button>
+          </div>
+
           <div class="thumb-bar" role="toolbar" aria-label="Floor Controls">
             <button id="btn-mode-toggle" type="button" class="btn btn-toggle">
               <svg
@@ -275,6 +333,16 @@
                 <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
               </svg>
               <span class="btn-label-desktop">Undo</span>
+            </button>
+
+            <button
+              id="btn-dims-toggle"
+              type="button"
+              class="btn btn-secondary"
+              aria-pressed="false"
+              title="Show vector aisle distances"
+            >
+              <span>Dims</span>
             </button>
 
             <div class="zoom-controls">
@@ -421,6 +489,34 @@
 
               <div class="field-grid">
                 <div class="field-group">
+                  <label for="edit-shelf-type">Shelf Type</label>
+                  <select id="edit-shelf-type" name="shelf_type">
+                    <option value="standard">Standard</option>
+                    <option value="island_fridge">Island Fridge</option>
+                    <option value="wall_cooler">Wall Cooler</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="edit-shelf-icon">Icon</label>
+                  <select id="edit-shelf-icon" name="icon">
+                    <option value="box">Box</option>
+                    <option value="snowflake">Cold / Snowflake</option>
+                    <option value="cup">Cup / Cafe</option>
+                    <option value="bread">Bakery / Bread</option>
+                    <option value="bottle">Drinks / Bottle</option>
+                    <option value="tag">Promo / Tag</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label>Shelf Color (Expiry-Safe)</label>
+                <div id="edit-shelf-color-swatches" class="color-swatch-row"></div>
+                <input id="edit-shelf-color" name="color" type="hidden" value="emerald" />
+              </div>
+
+              <div class="field-grid">
+                <div class="field-group">
                   <label for="edit-shelf-x">X (m)</label>
                   <input id="edit-shelf-x" name="x" type="number" step="0.5" min="0" required />
                 </div>
@@ -438,12 +534,17 @@
                 </div>
               </div>
 
+              <div id="shelf-warnings-box" class="warning-note-box" hidden></div>
+
               <div class="inspector-quick-tools">
                 <button id="btn-rotate-shelf" type="button" class="btn btn-secondary">
                   Rotate 90&deg;
                 </button>
                 <button id="btn-duplicate-shelf" type="button" class="btn btn-secondary">
                   Duplicate
+                </button>
+                <button id="btn-save-as-template" type="button" class="btn btn-secondary">
+                  Save Template
                 </button>
               </div>
 
@@ -457,6 +558,73 @@
                 </button>
                 <button id="btn-delete-shelf" type="button" class="btn btn-danger">
                   Delete Shelf
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section id="fixture-inspector-panel" class="drawer-tab-panel" hidden>
+            <form id="fixture-edit-form" class="inspector-form" novalidate>
+              <div class="field-group">
+                <label for="edit-fixture-label">Label</label>
+                <input id="edit-fixture-label" name="label" type="text" maxlength="50" />
+              </div>
+              <div class="field-grid">
+                <div class="field-group">
+                  <label for="edit-fixture-type">Fixture Type</label>
+                  <select id="edit-fixture-type" name="fixture_type">
+                    <option value="swing_door">Swing Door</option>
+                    <option value="sliding_door">Sliding Door</option>
+                    <option value="fire_exit">Fire Exit</option>
+                    <option value="checkout">Checkout</option>
+                    <option value="storage_zone">Storage Zone</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="edit-fixture-rotation">Rotation</label>
+                  <select id="edit-fixture-rotation" name="rotation">
+                    <option value="0">0&deg; (South)</option>
+                    <option value="90">90&deg; (West)</option>
+                    <option value="180">180&deg; (North)</option>
+                    <option value="270">270&deg; (East)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field-group">
+                <label for="edit-fixture-open-side">Door Open Side</label>
+                <select id="edit-fixture-open-side" name="open_side">
+                  <option value="left">Left</option>
+                  <option value="right">Right</option>
+                  <option value="none">None</option>
+                </select>
+              </div>
+              <div class="field-grid">
+                <div class="field-group">
+                  <label for="edit-fixture-x">X (m)</label>
+                  <input id="edit-fixture-x" name="x" type="number" step="0.5" min="0" required />
+                </div>
+                <div class="field-group">
+                  <label for="edit-fixture-y">Y (m)</label>
+                  <input id="edit-fixture-y" name="y" type="number" step="0.5" min="0" required />
+                </div>
+                <div class="field-group">
+                  <label for="edit-fixture-w">Width (m)</label>
+                  <input id="edit-fixture-w" name="width" type="number" step="0.5" min="0.5" required />
+                </div>
+                <div class="field-group">
+                  <label for="edit-fixture-h">Height (m)</label>
+                  <input id="edit-fixture-h" name="height" type="number" step="0.5" min="0.5" required />
+                </div>
+              </div>
+              <p id="fixture-readonly-hint" class="hint-text" hidden>
+                View Mode is active. Switch to Edit Mode to move, resize, or delete fixtures.
+              </p>
+              <div class="inspector-actions">
+                <button id="btn-save-fixture" type="submit" class="btn btn-primary">
+                  Save Fixture
+                </button>
+                <button id="btn-delete-fixture" type="button" class="btn btn-danger">
+                  Delete Fixture
                 </button>
               </div>
             </form>
@@ -511,6 +679,12 @@
           <button type="button" class="btn-close-inline" data-close-modal="modal-add-shelf">&times;</button>
         </div>
         <form id="form-add-shelf" class="modal-form" novalidate>
+          <div class="field-group">
+            <label for="add-shelf-template-select">Apply Template (Optional)</label>
+            <select id="add-shelf-template-select">
+              <option value="">-- Custom / Smart Default --</option>
+            </select>
+          </div>
           <div class="field-grid">
             <div class="field-group">
               <label for="add-shelf-number">Shelf #</label>
@@ -540,6 +714,32 @@
                 <option value="270">270&deg; (Right)</option>
               </select>
             </div>
+          </div>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="add-shelf-type">Shelf Type</label>
+              <select id="add-shelf-type" name="shelf_type">
+                <option value="standard" selected>Standard</option>
+                <option value="island_fridge">Island Fridge</option>
+                <option value="wall_cooler">Wall Cooler</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="add-shelf-icon">Icon</label>
+              <select id="add-shelf-icon" name="icon">
+                <option value="box" selected>Box</option>
+                <option value="snowflake">Cold / Snowflake</option>
+                <option value="cup">Cup / Cafe</option>
+                <option value="bread">Bakery / Bread</option>
+                <option value="bottle">Drinks / Bottle</option>
+                <option value="tag">Promo / Tag</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group">
+            <label>Shelf Color (Expiry-Safe)</label>
+            <div id="add-shelf-color-swatches" class="color-swatch-row"></div>
+            <input id="add-shelf-color" name="color" type="hidden" value="emerald" />
           </div>
           <div class="field-grid">
             <div class="field-group">
@@ -694,6 +894,171 @@
           <button id="btn-demo-restart" type="button" class="btn btn-primary">
             Restart Demo
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Add Fixture Modal -->
+    <div id="modal-add-fixture" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Add Store Fixture</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-add-fixture">&times;</button>
+        </div>
+        <form id="form-add-fixture" class="modal-form" novalidate>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="add-fixture-type">Type</label>
+              <select id="add-fixture-type" name="fixture_type">
+                <option value="swing_door">Swing Door</option>
+                <option value="sliding_door">Sliding Door</option>
+                <option value="fire_exit">Fire Exit</option>
+                <option value="checkout">Checkout</option>
+                <option value="storage_zone">Storage Zone</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="add-fixture-label">Label</label>
+              <input id="add-fixture-label" name="label" type="text" placeholder="Main Entrance" maxlength="50" />
+            </div>
+          </div>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="add-fixture-rotation">Rotation</label>
+              <select id="add-fixture-rotation" name="rotation">
+                <option value="0" selected>0&deg; (South)</option>
+                <option value="90">90&deg; (West)</option>
+                <option value="180">180&deg; (North)</option>
+                <option value="270">270&deg; (East)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="add-fixture-open-side">Door Open Side</label>
+              <select id="add-fixture-open-side" name="open_side">
+                <option value="left" selected>Left</option>
+                <option value="right">Right</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="add-fixture-x">X (m)</label>
+              <input id="add-fixture-x" name="x" type="number" step="0.5" min="0" value="0" required />
+            </div>
+            <div class="field-group">
+              <label for="add-fixture-y">Y (m)</label>
+              <input id="add-fixture-y" name="y" type="number" step="0.5" min="0" value="0" required />
+            </div>
+            <div class="field-group">
+              <label for="add-fixture-w">Width (m)</label>
+              <input id="add-fixture-w" name="width" type="number" step="0.5" min="0.5" value="2" required />
+            </div>
+            <div class="field-group">
+              <label for="add-fixture-h">Height (m)</label>
+              <input id="add-fixture-h" name="height" type="number" step="0.5" min="0.5" value="0.5" required />
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-add-fixture">Cancel</button>
+            <button id="btn-submit-fixture" type="submit" class="btn btn-primary">Add Fixture</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Shelf Templates Modal -->
+    <div id="modal-templates" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Shelf Templates</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-templates">&times;</button>
+        </div>
+        <p class="modal-note">Apply a saved shelf preset or save a shelf from the Layout tab.</p>
+        <ul id="templates-list" class="product-list"></ul>
+        <p id="templates-empty" class="hint-text" hidden>No saved templates yet.</p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-templates">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Auto-Layout Modal -->
+    <div id="modal-auto-layout" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Obstacle-Aware Auto-Layout</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-auto-layout">&times;</button>
+        </div>
+        <p class="modal-note">
+          Arrange shelves into aisles within configurable gaps while avoiding solid fixtures and fire exits.
+        </p>
+        <form id="form-auto-layout" class="modal-form" novalidate>
+          <div class="field-grid">
+            <div class="field-group">
+              <label for="auto-layout-min-gap">Min Aisle Gap (m)</label>
+              <input id="auto-layout-min-gap" name="min_gap" type="number" step="0.5" value="1.5" required />
+            </div>
+            <div class="field-group">
+              <label for="auto-layout-max-gap">Max Aisle Gap (m)</label>
+              <input id="auto-layout-max-gap" name="max_gap" type="number" step="0.5" value="3.0" required />
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-auto-layout">Cancel</button>
+            <button id="btn-submit-auto-layout" type="submit" class="btn btn-primary">Arrange Shelves</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Clone Store Modal -->
+    <div id="modal-clone-store" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Clone Store</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-clone-store">&times;</button>
+        </div>
+        <form id="form-clone-store" class="modal-form" novalidate>
+          <div class="field-group">
+            <label for="clone-store-name">New Store Name</label>
+            <input id="clone-store-name" name="name" type="text" required />
+          </div>
+          <div class="field-group">
+            <label for="clone-store-location">Location</label>
+            <input id="clone-store-location" name="location" type="text" required />
+          </div>
+          <label class="checkbox-row">
+            <input id="clone-include-products" type="checkbox" checked />
+            <span>Include all products &amp; shelf positions</span>
+          </label>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-close-modal="modal-clone-store">Cancel</button>
+            <button id="btn-submit-clone" type="submit" class="btn btn-primary">Clone Store</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Preview & Export PNG Modal -->
+    <div id="modal-export-png" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <h2>Preview &amp; Export PNG</h2>
+          <button type="button" class="btn-close-inline" data-close-modal="modal-export-png">&times;</button>
+        </div>
+        <label class="checkbox-row">
+          <input id="export-include-dims" type="checkbox" />
+          <span>Include aisle dimension lines</span>
+        </label>
+        <div class="export-preview-wrap">
+          <img id="export-preview-img" class="export-preview-img" alt="Store floor map export preview" />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="modal-export-png">Close</button>
+          <a id="btn-download-png" class="btn btn-primary" download="store-map.png" href="#">
+            Download PNG
+          </a>
         </div>
       </div>
     </div>

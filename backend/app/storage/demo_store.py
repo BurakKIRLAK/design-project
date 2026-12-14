@@ -18,10 +18,28 @@ from app.constants import (
     ERR_DEMO_CAPACITY_REACHED,
     ERR_DEMO_EXPIRED,
     ERR_DEMO_LIMIT_REACHED,
+    FIXTURE_TYPE_CHECKOUT,
+    FIXTURE_TYPE_FIRE_EXIT,
+    FIXTURE_TYPE_SLIDING_DOOR,
+    FIXTURE_TYPE_STORAGE_ZONE,
+    FIXTURE_TYPE_SWING_DOOR,
+    OPEN_SIDE_LEFT,
+    OPEN_SIDE_NONE,
+    SHELF_COLOR_EMERALD,
+    SHELF_COLOR_INDIGO,
+    SHELF_COLOR_SKY,
+    SHELF_COLOR_TEAL,
+    SHELF_ICON_BOTTLE,
+    SHELF_ICON_BOX,
+    SHELF_ICON_BREAD,
+    SHELF_ICON_SNOWFLAKE,
     SHELF_SHAPE_CAPSULE,
     SHELF_SHAPE_CIRCLE,
     SHELF_SHAPE_RECTANGLE,
     SHELF_SHAPE_TRIANGLE,
+    SHELF_TYPE_ISLAND_FRIDGE,
+    SHELF_TYPE_STANDARD,
+    SHELF_TYPE_WALL_COOLER,
 )
 from app.exceptions import (
     DemoCapacityError,
@@ -35,6 +53,10 @@ from app.models import (
     ProductSpec,
     Shelf,
     ShelfSpec,
+    ShelfTemplate,
+    ShelfTemplateSpec,
+    StoreFixture,
+    StoreFixtureSpec,
     Supermarket,
     SupermarketSpec,
 )
@@ -51,6 +73,7 @@ class DemoSession:
     expires_at: float
     remaining_edits: int
     stores: dict[str, Supermarket]
+    templates: dict[str, ShelfTemplate] = field(default_factory=dict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -66,15 +89,92 @@ def _build_sample_stores(reference_date: date | None = None) -> dict[str, Superm
         )
     )
     dairy = Shelf(
-        ShelfSpec(1, "Dairy & Eggs", FloorRect(1.0, 1.0, 4.0, 1.5), SHELF_SHAPE_RECTANGLE, 0)
+        ShelfSpec(
+            1,
+            "Dairy & Eggs",
+            FloorRect(1.0, 1.0, 4.0, 1.5),
+            SHELF_SHAPE_RECTANGLE,
+            0,
+            SHELF_TYPE_WALL_COOLER,
+            SHELF_COLOR_TEAL,
+            SHELF_ICON_SNOWFLAKE,
+        )
     )
-    bakery = Shelf(ShelfSpec(2, "Bakery", FloorRect(1.0, 4.0, 4.0, 1.5), SHELF_SHAPE_CAPSULE, 0))
+    bakery = Shelf(
+        ShelfSpec(
+            2,
+            "Bakery",
+            FloorRect(1.0, 4.0, 4.0, 1.5),
+            SHELF_SHAPE_CAPSULE,
+            0,
+            SHELF_TYPE_STANDARD,
+            SHELF_COLOR_EMERALD,
+            SHELF_ICON_BREAD,
+        )
+    )
     beverages = Shelf(
-        ShelfSpec(3, "Beverages", FloorRect(7.0, 1.0, 5.0, 2.0), SHELF_SHAPE_RECTANGLE, 90)
+        ShelfSpec(
+            3,
+            "Beverages",
+            FloorRect(7.0, 1.0, 5.0, 2.0),
+            SHELF_SHAPE_RECTANGLE,
+            90,
+            SHELF_TYPE_ISLAND_FRIDGE,
+            SHELF_COLOR_SKY,
+            SHELF_ICON_BOTTLE,
+        )
     )
-    pantry = Shelf(ShelfSpec(4, "Pantry", FloorRect(7.0, 5.0, 5.0, 2.0), SHELF_SHAPE_CIRCLE, 0))
+    pantry = Shelf(
+        ShelfSpec(
+            4,
+            "Pantry",
+            FloorRect(7.0, 5.0, 5.0, 2.0),
+            SHELF_SHAPE_CIRCLE,
+            0,
+            SHELF_TYPE_STANDARD,
+            SHELF_COLOR_INDIGO,
+            SHELF_ICON_BOX,
+        )
+    )
     for shelf in (dairy, bakery, beverages, pantry):
         central.add_shelf(shelf)
+
+    central_fixtures = [
+        StoreFixtureSpec(
+            "demo-fix-1",
+            FIXTURE_TYPE_SWING_DOOR,
+            FloorRect(2.0, 13.5, 2.0, 0.5),
+            "Main Entrance",
+            180,
+            OPEN_SIDE_LEFT,
+        ),
+        StoreFixtureSpec(
+            "demo-fix-2",
+            FIXTURE_TYPE_CHECKOUT,
+            FloorRect(8.0, 11.0, 4.0, 1.5),
+            "Checkout 1",
+            0,
+            OPEN_SIDE_NONE,
+        ),
+        StoreFixtureSpec(
+            "demo-fix-3",
+            FIXTURE_TYPE_FIRE_EXIT,
+            FloorRect(19.5, 6.0, 0.5, 1.5),
+            "Fire Exit",
+            90,
+            OPEN_SIDE_LEFT,
+        ),
+        StoreFixtureSpec(
+            "demo-fix-4",
+            FIXTURE_TYPE_STORAGE_ZONE,
+            FloorRect(14.0, 0.5, 5.5, 4.0),
+            "Back Storage",
+            0,
+            OPEN_SIDE_NONE,
+        ),
+    ]
+    for fixture_spec in central_fixtures:
+        central.add_fixture(StoreFixture(fixture_spec))
 
     central_products = [
         ProductSpec(
@@ -121,6 +221,30 @@ def _build_sample_stores(reference_date: date | None = None) -> dict[str, Superm
     )
     express.add_shelf(express_snacks)
     express.add_shelf(express_cold)
+    express.add_fixture(
+        StoreFixture(
+            StoreFixtureSpec(
+                "demo-fix-5",
+                FIXTURE_TYPE_SLIDING_DOOR,
+                FloorRect(1.5, 9.5, 2.0, 0.5),
+                "Entry",
+                180,
+                OPEN_SIDE_LEFT,
+            )
+        )
+    )
+    express.add_fixture(
+        StoreFixture(
+            StoreFixtureSpec(
+                "demo-fix-6",
+                FIXTURE_TYPE_CHECKOUT,
+                FloorRect(7.0, 7.5, 3.5, 1.5),
+                "Express Counter",
+                0,
+                OPEN_SIDE_NONE,
+            )
+        )
+    )
     express.add_product(
         Product(
             ProductSpec(
@@ -151,6 +275,37 @@ def _build_sample_stores(reference_date: date | None = None) -> dict[str, Superm
     return {
         central.supermarket_id: central,
         express.supermarket_id: express,
+    }
+
+
+def _build_sample_templates() -> dict[str, ShelfTemplate]:
+    starter = ShelfTemplate(
+        ShelfTemplateSpec(
+            template_id="demo-tpl-1",
+            name="Standard Aisle 4x1.5",
+            width=4.0,
+            height=1.5,
+            shape=SHELF_SHAPE_RECTANGLE,
+            shelf_type=SHELF_TYPE_STANDARD,
+            color=SHELF_COLOR_EMERALD,
+            icon=SHELF_ICON_BOX,
+        )
+    )
+    cooler = ShelfTemplate(
+        ShelfTemplateSpec(
+            template_id="demo-tpl-2",
+            name="Wall Cooler 3x1.5",
+            width=3.0,
+            height=1.5,
+            shape=SHELF_SHAPE_RECTANGLE,
+            shelf_type=SHELF_TYPE_WALL_COOLER,
+            color=SHELF_COLOR_TEAL,
+            icon=SHELF_ICON_SNOWFLAKE,
+        )
+    )
+    return {
+        starter.template_id: starter,
+        cooler.template_id: cooler,
     }
 
 
@@ -186,6 +341,7 @@ class DemoSessionManager:
                 expires_at=now + self._ttl_seconds,
                 remaining_edits=self._max_edits,
                 stores=_build_sample_stores(),
+                templates=_build_sample_templates(),
             )
             self._sessions[session_id] = session
             return session
