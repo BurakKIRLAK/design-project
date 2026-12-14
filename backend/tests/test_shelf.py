@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import unittest
+from typing import Any
 
 from app.constants import (
+	MAX_LABEL_LENGTH,
 	MAX_SHELF_HEIGHT_M,
+	MAX_SHELF_NUMBER,
 	MAX_SHELF_WIDTH_M,
 	MIN_SHELF_HEIGHT_M,
+	MIN_SHELF_NUMBER,
 	MIN_SHELF_WIDTH_M,
 )
 from app.exceptions import DuplicateBarcodeError, ItemNotFoundError, ValidationError
@@ -65,3 +69,31 @@ class TestShelf(unittest.TestCase):
 
 		with self.assertRaises(ItemNotFoundError):
 			shelf.remove_product_by_id("missing")
+
+	def test_invalid_shelf_inputs_and_null_guards(self) -> None:
+		missing: Any = None
+		valid_rect = FloorRect(0.0, 0.0, 2.0, 1.0)
+		bad_specs: list[Any] = [
+			missing,
+			ShelfSpec(MIN_SHELF_NUMBER - 1, "A1", valid_rect),
+			ShelfSpec(MAX_SHELF_NUMBER + 1, "A1", valid_rect),
+			ShelfSpec(1, "", valid_rect),
+			ShelfSpec(1, "a" * (MAX_LABEL_LENGTH + 1), valid_rect),
+			ShelfSpec(1, missing, valid_rect),
+			ShelfSpec(1, "A1", missing),
+		]
+		for spec in bad_specs:
+			with self.subTest(spec=spec):
+				with self.assertRaises(ValidationError):
+					Shelf(spec)
+
+		shelf = make_shelf(1)
+		for action in [
+			lambda: shelf.add_product(missing),
+			lambda: shelf.overlaps_with(missing),
+			lambda: shelf.fits_within(missing),
+			lambda: setattr(shelf, "label", "   "),
+			lambda: setattr(shelf, "rect", missing),
+		]:
+			with self.assertRaises(ValidationError):
+				action()

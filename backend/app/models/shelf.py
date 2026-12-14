@@ -21,7 +21,13 @@ from app.constants import (
 from app.exceptions import DuplicateBarcodeError, ItemNotFoundError, ValidationError
 from app.models.geometry import Dimensions, FloorRect
 from app.models.product import Product
-from app.utils import NumericBounds, TextLimits, validate_int_in_range, validate_number_in_range, validate_text
+from app.utils import (
+	NumericBounds,
+	TextLimits,
+	validate_int_in_range,
+	validate_number_in_range,
+	validate_text,
+)
 
 
 @dataclass(frozen=True)

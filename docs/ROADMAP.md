@@ -1,10 +1,3 @@
-Haklısın, onu tamamen temizledim. Docker'ı da **Tech Stack**'e ve **Phase 5**'teki deploy adımının önüne ekledim.
-
-Docker tarafında SQLite için kritik iki detayı da özellikle maddeye koydum: `python:3.12-slim` ile küçük imaj ve **persistent volume** (yoksa container her yeniden başlatıldığında SQLite `.db` dosyan silinir). Bu arada önceki 7 adımlı prompt listendeki **7. prompt ("deploy ayarları")** bunu otomatik kapsayacağı için promptları değiştirmene gerek yok.
-
-Güncel **`ROADMAP.md`**:
-
-```markdown
 # Supermarket Product Catalog and Management System
 
 **Group Members:** Eray Günlü, Burak Ahmet Han Kırlak  
@@ -15,18 +8,18 @@ Güncel **`ROADMAP.md`**:
 ---
 
 ## Phase 1: Project Setup, Constants & Core OOP Structure (Python)
-- [ ] Create the Git repository, Python virtual environment, and clean project folders (`backend/`, `frontend/`).
-- [ ] Create a central `constants.py` file for shared limits and rules (store min/max sizes, shelf limits, coordinate unit in meters and grid snap step like `0.5m`, overlap policy, expiration warning days) so no unexplained numbers are written inside class methods.
-- [ ] Create a central `utils.py` file for shared helper functions (standard `YYYY-MM-DD` date parsing, barcode formatting, and text checks) instead of repeating helper code in multiple classes.
-- [ ] Build the `Product` class with ID, name, barcode number, expiration date, shelf number, and simple input checks using `constants.py` and `utils.py`.
-- [ ] Add date check methods (`is_expired`, `days_until_expiry`) that accept an optional reference date parameter so tests do not depend on the system clock.
-- [ ] Build the `Shelf` class with shelf number, label, position (`x`, `y`), size (`width`, `height`), and a list of products.
-- [ ] Build the `Supermarket` class with ID, name, location, floor size (`width`, `height`), and shelves, plus a `get_all_products()` helper that collects products dynamically from its shelves (avoiding a duplicate `products` list that can get out of sync).
-- [ ] Enforce 2D floor rules in OOP logic: keep shelves inside store boundaries (`x >= 0`, `y >= 0`, `x + width <= store.width`, `y + height <= store.height`) and check shelf overlap rules from `constants.py`, plus barcode uniqueness per supermarket `(supermarket_id, barcode)` rather than globally.
-- [ ] Build the `User` class for manager accounts (ID, username, hashed password, role).
-- [ ] Follow clean Python OOP standards (private attributes, `@property` getters/setters, clean constructors) and give each class one clear responsibility (SRP).
-- [ ] Keep pure OOP models separate from file/database saving code so core logic stays easy to test.
-- [ ] Write isolated unit tests using only the installed Python test runner (`pytest` / `unittest`) and built-in mocks to check OOP classes, empty/null inputs, limit values (e.g., exact expiry today, min/max store and shelf sizes, boundary overflow, duplicate barcodes in the same store vs. different stores), and expected exceptions.
+- [x] Create the Git repository, Python virtual environment, and clean project folders (`backend/`, `frontend/`).
+- [x] Create a central `constants.py` file for shared limits and rules (store min/max sizes, shelf limits, coordinate unit in meters and grid snap step like `0.5m`, overlap policy, expiration warning days) so no unexplained numbers are written inside class methods.
+- [x] Create a central `utils.py` file for shared helper functions (standard `YYYY-MM-DD` date parsing, barcode formatting, and text checks) instead of repeating helper code in multiple classes.
+- [x] Build the `Product` class with ID, name, barcode number, expiration date, shelf number, and simple input checks using `constants.py` and `utils.py`.
+- [x] Add date check methods (`is_expired`, `days_until_expiry`) that accept an optional reference date parameter so tests do not depend on the system clock.
+- [x] Build the `Shelf` class with shelf number, label, position (`x`, `y`), size (`width`, `height`), and a list of products.
+- [x] Build the `Supermarket` class with ID, name, location, floor size (`width`, `height`), and shelves, plus a `get_all_products()` helper that collects products dynamically from its shelves (avoiding a duplicate `products` list that can get out of sync).
+- [x] Enforce 2D floor rules in OOP logic: keep shelves inside store boundaries (`x >= 0`, `y >= 0`, `x + width <= store.width`, `y + height <= store.height`) and check shelf overlap rules from `constants.py`, plus barcode uniqueness per supermarket `(supermarket_id, barcode)` rather than globally.
+- [x] Build the `User` class for manager accounts (ID, username, hashed password, role).
+- [x] Follow clean Python OOP standards (private attributes, `@property` getters/setters, clean constructors) and give each class one clear responsibility (SRP).
+- [x] Keep pure OOP models separate from file/database saving code so core logic stays easy to test.
+- [x] Write isolated unit tests using only the installed Python test runner (`pytest` / `unittest`) and built-in mocks to check OOP classes, empty/null inputs, limit values (e.g., exact expiry today, min/max store and shelf sizes, boundary overflow, duplicate barcodes in the same store vs. different stores), and expected exceptions.
 
 ## Phase 2: Backend API, Security & Demo Memory Storage (Python)
 - [ ] Set up a FastAPI server (running on `--workers 1` so RAM data stays shared) and allow CORS only for the frontend URL (including custom headers like `Authorization` and `X-Demo-Session`).

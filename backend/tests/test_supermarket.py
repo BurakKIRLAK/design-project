@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from typing import Any
 
 from app.constants import (
 	MAX_STORE_HEIGHT_M,
@@ -107,3 +108,54 @@ class TestSupermarket(unittest.TestCase):
 		self.assertEqual(removed.shelf_number, 1)
 		with self.assertRaises(ItemNotFoundError):
 			store.get_shelf(1)
+
+	def test_add_prepopulated_shelf_rejects_duplicate_store_barcode(self) -> None:
+		store = make_supermarket()
+		shelf_one = make_shelf(1, FloorRect(0.0, 0.0, 2.0, 1.0))
+		shelf_one.add_product(make_product("p1", barcode="869000000001", shelf_number=1))
+		store.add_shelf(shelf_one)
+
+		shelf_two = make_shelf(2, FloorRect(3.0, 0.0, 2.0, 1.0))
+		shelf_two.add_product(make_product("p2", barcode="869000000001", shelf_number=2))
+
+		with self.assertRaises(DuplicateBarcodeError):
+			store.add_shelf(shelf_two)
+		with self.assertRaises(ItemNotFoundError):
+			store.get_shelf(2)
+
+	def test_supermarket_null_guards_setters_and_missing_shelf(self) -> None:
+		missing: Any = None
+		bad_specs: list[Any] = [
+			missing,
+			SupermarketSpec("", "Store", "City", Dimensions(10.0, 10.0)),
+			SupermarketSpec("s1", missing, "City", Dimensions(10.0, 10.0)),
+			SupermarketSpec("s1", "Store", "   ", Dimensions(10.0, 10.0)),
+			SupermarketSpec("s1", "Store", "City", missing),
+		]
+		for spec in bad_specs:
+			with self.subTest(spec=spec):
+				with self.assertRaises(ValidationError):
+					Supermarket(spec)
+
+		store = make_supermarket()
+		store.name = "  Updated Market  "
+		store.location = "  Ankara  "
+		self.assertEqual(store.name, "Updated Market")
+		self.assertEqual(store.location, "Ankara")
+
+		store.add_shelf(make_shelf(1))
+		for action in [
+			lambda: store.add_shelf(missing),
+			lambda: store.add_product(missing),
+			lambda: store.update_shelf_rect(1, missing),
+			lambda: setattr(store, "name", ""),
+			lambda: setattr(store, "location", missing),
+			lambda: setattr(store, "size", missing),
+		]:
+			with self.assertRaises(ValidationError):
+				action()
+
+		with self.assertRaises(ItemNotFoundError):
+			store.add_product(make_product(shelf_number=99))
+		with self.assertRaises(ItemNotFoundError):
+			store.remove_shelf(99)

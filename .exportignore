@@ -24,3 +24,4 @@ Thumbs.db
 # INCLUDE (force-included, even if unlisted extension or dot-dir)
 # *.godot
 # assets/
+backend/app/models/

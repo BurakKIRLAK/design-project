@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import unittest
-from datetime import date
+from datetime import date, timedelta
+from typing import Any
+from unittest.mock import patch
 
-from app.constants import EXPIRY_WARNING_DAYS
+from app.constants import EXPIRY_WARNING_DAYS, MAX_ID_LENGTH, MAX_NAME_LENGTH, MAX_SHELF_NUMBER
 from app.exceptions import ValidationError
 from app.models import Product, ProductSpec
 from tests.helpers import make_product
@@ -19,18 +21,26 @@ class TestProduct(unittest.TestCase):
 
 		product.name = "  Skim Milk  "
 		product.barcode = " 12345678 "
-		product.shelf_number = 3
+		product.expiration_date = date(2027, 1, 1)
+		product.shelf_number = MAX_SHELF_NUMBER
 		self.assertEqual(product.name, "Skim Milk")
 		self.assertEqual(product.barcode, "12345678")
-		self.assertEqual(product.shelf_number, 3)
+		self.assertEqual(product.expiration_date, date(2027, 1, 1))
+		self.assertEqual(product.shelf_number, MAX_SHELF_NUMBER)
 
 	def test_expiry_calculations_with_reference_date(self) -> None:
-		product = make_product(expiration_date="2026-12-14")
+		expiry = date(2026, 12, 14)
+		product = make_product(expiration_date=expiry)
 		cases = [
-			(date(2026, 12, 15), -1, True, False),
-			(date(2026, 12, 14), 0, False, True),
-			(date(2026, 12, 14 - EXPIRY_WARNING_DAYS), EXPIRY_WARNING_DAYS, False, True),
-			(date(2026, 12, 14 - EXPIRY_WARNING_DAYS - 1), EXPIRY_WARNING_DAYS + 1, False, False),
+			(expiry + timedelta(days=1), -1, True, False),
+			(expiry, 0, False, True),
+			(expiry - timedelta(days=EXPIRY_WARNING_DAYS), EXPIRY_WARNING_DAYS, False, True),
+			(
+				expiry - timedelta(days=EXPIRY_WARNING_DAYS + 1),
+				EXPIRY_WARNING_DAYS + 1,
+				False,
+				False,
+			),
 		]
 		for ref_date, expected_days, expired, expiring_soon in cases:
 			with self.subTest(ref_date=ref_date):
@@ -38,15 +48,51 @@ class TestProduct(unittest.TestCase):
 				self.assertEqual(product.is_expired(ref_date), expired)
 				self.assertEqual(product.is_expiring_soon(ref_date), expiring_soon)
 
+	def test_expiry_calculations_use_mocked_clock_when_omitted(self) -> None:
+		product = make_product(expiration_date="2026-12-14")
+		with patch("app.models.product.date") as mock_date:
+			mock_date.today.return_value = date(2026, 12, 14)
+			self.assertEqual(product.days_until_expiry(), 0)
+			self.assertFalse(product.is_expired())
+			self.assertTrue(product.is_expiring_soon())
+
+			mock_date.today.return_value = date(2026, 12, 15)
+			self.assertEqual(product.days_until_expiry(), -1)
+			self.assertTrue(product.is_expired())
+			self.assertFalse(product.is_expiring_soon())
+
 	def test_invalid_product_inputs_raise_validation_error(self) -> None:
-		bad_specs = [
+		missing: Any = None
+		bad_specs: list[Any] = [
+			missing,
 			ProductSpec("", "Milk", "12345678", "2026-12-14", 1),
+			ProductSpec(missing, "Milk", "12345678", "2026-12-14", 1),
+			ProductSpec("p" * (MAX_ID_LENGTH + 1), "Milk", "12345678", "2026-12-14", 1),
 			ProductSpec("p1", "   ", "12345678", "2026-12-14", 1),
+			ProductSpec("p1", "m" * (MAX_NAME_LENGTH + 1), "12345678", "2026-12-14", 1),
 			ProductSpec("p1", "Milk", "bad", "2026-12-14", 1),
+			ProductSpec("p1", "Milk", missing, "2026-12-14", 1),
 			ProductSpec("p1", "Milk", "12345678", "2026-99-99", 1),
+			ProductSpec("p1", "Milk", "12345678", missing, 1),
 			ProductSpec("p1", "Milk", "12345678", "2026-12-14", 0),
+			ProductSpec("p1", "Milk", "12345678", "2026-12-14", MAX_SHELF_NUMBER + 1),
 		]
 		for spec in bad_specs:
 			with self.subTest(spec=spec):
 				with self.assertRaises(ValidationError):
 					Product(spec)
+
+	def test_invalid_product_setters_raise_validation_error(self) -> None:
+		product = make_product()
+		missing: Any = None
+		for field, value in [
+			("name", ""),
+			("name", missing),
+			("barcode", "123"),
+			("expiration_date", missing),
+			("shelf_number", 0),
+			("shelf_number", missing),
+		]:
+			with self.subTest(field=field, value=value):
+				with self.assertRaises(ValidationError):
+					setattr(product, field, value)
