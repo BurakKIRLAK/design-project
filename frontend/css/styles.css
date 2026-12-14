@@ -212,8 +212,8 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -331,9 +331,9 @@ body {
 
 .search-clear-btn {
   position: absolute;
-  right: 0.25rem;
-  min-width: 38px;
-  min-height: 38px;
+  right: 0.15rem;
+  min-width: 40px;
+  min-height: 40px;
 }
 
 .search-results-panel {
@@ -708,7 +708,7 @@ body {
     right: 0;
     bottom: 0;
     width: 100%;
-    max-height: 60dvh;
+    max-height: min(60dvh, 100%);
     padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
     overscroll-behavior: contain;
     z-index: 20;

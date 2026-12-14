@@ -9,7 +9,11 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from app.constants import ERR_RATE_LIMIT_EXCEEDED, RATE_LIMIT_MAX_TRACKED_KEYS
+from app.constants import (
+    ERR_RATE_LIMIT_EXCEEDED,
+    RATE_LIMIT_MAX_TRACKED_KEYS,
+    RATE_LIMIT_STALE_SECONDS,
+)
 from app.exceptions import RateLimitError
 
 
@@ -65,7 +69,7 @@ class InMemoryRateLimiter:
         stale_keys = [
             bucket_key
             for bucket_key, entries in self._buckets.items()
-            if not entries or (now - entries[-1]) > 3600
+            if not entries or (now - entries[-1]) > RATE_LIMIT_STALE_SECONDS
         ]
         for bucket_key in stale_keys:
             del self._buckets[bucket_key]

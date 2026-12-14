@@ -128,7 +128,7 @@ export async function apiRequest(path, options = {}) {
     }
     throw new ApiError({
       status: 0,
-      code: "network_error",
+      code: ERROR_CODES.NETWORK,
       message: "Unable to reach the server. Check your connection and try again.",
     });
   }

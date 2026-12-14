@@ -76,6 +76,7 @@ class Supermarket:
         self._location = self._validate_location(spec.location)
         self._size = self._validate_size(spec.size)
         self._shelves: dict[int, Shelf] = {}
+        self._barcodes: set[str] = set()
 
     @property
     def supermarket_id(self) -> str:
@@ -149,6 +150,8 @@ class Supermarket:
         self._ensure_no_overlap(shelf.shelf_number, shelf.rect)
         self._ensure_shelf_barcodes_unique(shelf)
         self._shelves[shelf.shelf_number] = shelf
+        for product in shelf.products:
+            self._barcodes.add(product.barcode)
 
     def update_shelf_rect(self, shelf_number: int, new_rect: FloorRect) -> None:
         """Move or resize shelf safely."""
@@ -167,7 +170,10 @@ class Supermarket:
         shelf = self.get_shelf(shelf_number)
         if shelf.has_products() and not force:
             raise ShelfNotEmptyError(ERR_SHELF_NOT_EMPTY.format(shelf_number=shelf_number))
-        return self._shelves.pop(shelf_number)
+        removed = self._shelves.pop(shelf_number)
+        for product in removed.products:
+            self._barcodes.discard(product.barcode)
+        return removed
 
     def get_shelf(self, shelf_number: int) -> Shelf:
         """Return shelf by number."""
@@ -187,10 +193,11 @@ class Supermarket:
         if self.has_barcode(product.barcode):
             raise DuplicateBarcodeError(ERR_DUPLICATE_BARCODE.format(barcode=product.barcode))
         shelf.add_product(product)
+        self._barcodes.add(product.barcode)
 
     def has_barcode(self, barcode: str) -> bool:
         """Return True when barcode exists in store."""
-        return any(shelf.has_barcode(barcode) for shelf in self._shelves.values())
+        return barcode in self._barcodes
 
     def find_product_by_barcode(self, barcode: str) -> Product | None:
         """Find product by barcode across shelves."""
@@ -230,23 +237,33 @@ class Supermarket:
             )
         )
         target_shelf = self.get_shelf(candidate.shelf_number)
-        if candidate.barcode != current_product.barcode and self.has_barcode(candidate.barcode):
+        barcode_changed = candidate.barcode != current_product.barcode
+        if barcode_changed and self.has_barcode(candidate.barcode):
             raise DuplicateBarcodeError(ERR_DUPLICATE_BARCODE.format(barcode=candidate.barcode))
 
         if target_shelf.shelf_number != current_shelf.shelf_number:
-            current_shelf.remove_product_by_id(product_id)
             target_shelf.add_product(candidate)
+            current_shelf.remove_product_by_id(product_id)
+            if barcode_changed:
+                self._barcodes.discard(current_product.barcode)
+                self._barcodes.add(candidate.barcode)
             return candidate
 
+        old_barcode = current_product.barcode
         current_product.name = candidate.name
         current_product.barcode = candidate.barcode
         current_product.expiration_date = candidate.expiration_date
+        if barcode_changed:
+            self._barcodes.discard(old_barcode)
+            self._barcodes.add(candidate.barcode)
         return current_product
 
     def remove_product(self, product_id: str) -> Product:
         """Remove product from its shelf."""
         shelf, _ = self._locate_product(product_id)
-        return shelf.remove_product_by_id(product_id)
+        removed = shelf.remove_product_by_id(product_id)
+        self._barcodes.discard(removed.barcode)
+        return removed
 
     def _locate_product(self, product_id: str) -> tuple[Shelf, Product]:
         for shelf in self._shelves.values():

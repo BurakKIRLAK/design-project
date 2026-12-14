@@ -17,6 +17,9 @@ export function resolveApiBaseUrl() {
 export const API_BASE_URL = resolveApiBaseUrl();
 export const API_V1_PREFIX = "/api/v1";
 
+export const FLOAT_TOLERANCE = 1e-9;
+export const MS_PER_DAY = 86_400_000;
+
 export const STORAGE_KEYS = Object.freeze({
   AUTH_TOKEN: "sc_auth_token",
   DEMO_SESSION_ID: "sc_demo_session_id",
@@ -42,6 +45,7 @@ export const ERROR_CODES = Object.freeze({
   RATE_LIMIT: "rate_limit_exceeded",
   HTTP: "http_error",
   INTERNAL: "internal_error",
+  NETWORK: "network_error",
 });
 
 export const TEXT_LIMITS = Object.freeze({
@@ -63,6 +67,22 @@ export const CANVAS_CONFIG = Object.freeze({
   CANVAS_PADDING_PX: 24,
   DRAG_DISTANCE_PX: 9,
   MIN_DRAW_AREA_PX: 120,
+  MIN_RESIZE_DIM_PX: 10,
+  DEFAULT_PIXELS_PER_METER: 20,
+  MIN_GRID_STEP_M: 0.5,
+  MIN_ZOOM_SCALE_GUARD: 0.1,
+  GEOMETRY_EPSILON: 1e-4,
+  ANCHOR_SIZE_PX: 10,
+  SHELF_CORNER_RADIUS_PX: 4,
+  SHELF_LABEL_PADDING_PX: 6,
+  SHELF_LABEL_BOTTOM_RESERVE_PX: 28,
+  SHELF_LABEL_MIN_SIZE_PX: 12,
+  SHELF_LABEL_FONT_SIZE_PX: 12,
+  SHELF_BTN_MAX_W_PX: 76,
+  SHELF_BTN_OFFSET_PX: 4,
+  SHELF_BTN_FONT_SIZE_PX: 10,
+  GRID_LABEL_MIN_PPM: 14,
+  GRID_LABEL_FONT_SIZE_PX: 10,
   TOUCH_TARGET_PX: 44,
   BUTTON_MIN_W_PX: 54,
   BUTTON_H_PX: 22,

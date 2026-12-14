@@ -32,9 +32,14 @@ from app.storage.demo_store import DemoSessionManager
 async def _demo_cleanup_loop(demo_manager: DemoSessionManager, logger: logging.Logger) -> None:
     while True:
         await asyncio.sleep(DEMO_CLEANUP_INTERVAL_SECONDS)
-        removed = await demo_manager.cleanup_expired()
-        if removed > 0:
-            logger.info("Cleaned up %d expired demo sessions from RAM.", removed)
+        try:
+            removed = await demo_manager.cleanup_expired()
+            if removed > 0:
+                logger.info("Cleaned up %d expired demo sessions from RAM.", removed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:
+            logger.exception("Demo cleanup iteration failed: %s", err)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

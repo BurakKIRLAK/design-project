@@ -19,6 +19,7 @@ from app.constants import (
     MAX_STORE_HEIGHT_M,
     MAX_STORE_WIDTH_M,
     MAX_USERNAME_LENGTH,
+    MIN_COORDINATE_M,
     MIN_PASSWORD_LENGTH,
     MIN_SHELF_HEIGHT_M,
     MIN_SHELF_NUMBER,
@@ -124,8 +125,8 @@ class DimensionsSchema(BaseModel):
 class FloorRectSchema(BaseModel):
     """2D shelf floor rectangle."""
 
-    x: float = Field(ge=0.0, le=MAX_STORE_WIDTH_M)
-    y: float = Field(ge=0.0, le=MAX_STORE_HEIGHT_M)
+    x: float = Field(ge=MIN_COORDINATE_M, le=MAX_STORE_WIDTH_M)
+    y: float = Field(ge=MIN_COORDINATE_M, le=MAX_STORE_HEIGHT_M)
     width: float = Field(ge=MIN_SHELF_WIDTH_M, le=MAX_SHELF_WIDTH_M)
     height: float = Field(ge=MIN_SHELF_HEIGHT_M, le=MAX_SHELF_HEIGHT_M)
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from app.constants import (
+    DEFAULT_APP_NAME,
     DEFAULT_CORS_ORIGINS,
     DEFAULT_JWT_EXPIRE_MINUTES,
     DEFAULT_LOG_LEVEL,
@@ -91,7 +92,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
     raw_log_file = (os.getenv("LOG_FILE_PATH") or "").strip()
 
     return Settings(
-        app_name=(os.getenv("APP_NAME") or "supermarket-catalog-api").strip(),
+        app_name=(os.getenv("APP_NAME") or DEFAULT_APP_NAME).strip(),
         app_env=app_env,
         app_debug=_parse_bool(os.getenv("APP_DEBUG"), default=app_env != ENV_PRODUCTION),
         sqlite_db_path=(os.getenv("SQLITE_DB_PATH") or DEFAULT_SQLITE_DB_PATH).strip(),

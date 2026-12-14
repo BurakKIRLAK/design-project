@@ -13,6 +13,7 @@ from app.constants import (
     ERR_UNAUTHORIZED,
     HEADER_AUTHORIZATION,
     HEADER_DEMO_SESSION,
+    HEADER_FORWARDED_FOR,
     RATE_LIMIT_AUTH_LOGIN_MAX,
     RATE_LIMIT_AUTH_LOGIN_WINDOW_S,
     RATE_LIMIT_BUCKET_AUTH_LOGIN,
@@ -22,6 +23,7 @@ from app.constants import (
     RATE_LIMIT_DEMO_CREATE_WINDOW_S,
     RATE_LIMIT_GENERAL_MAX,
     RATE_LIMIT_GENERAL_WINDOW_S,
+    UNKNOWN_CLIENT_IP,
     VALID_USER_ROLES,
 )
 from app.exceptions import AuthenticationError, AuthorizationError
@@ -117,10 +119,12 @@ def get_store_service(
 
 def _extract_client_ip(request: Request, settings: Settings) -> str:
     if settings.trust_proxy_headers:
-        forwarded = request.headers.get("X-Forwarded-For", "").strip()
+        forwarded = request.headers.get(HEADER_FORWARDED_FOR, "").strip()
         if forwarded:
-            return forwarded.split(",")[0].strip()
-    return "unknown" if request.client is None else request.client.host
+            first_ip = forwarded.split(",")[0].strip()
+            if first_ip:
+                return first_ip
+    return UNKNOWN_CLIENT_IP if request.client is None else request.client.host
 
 
 async def check_general_rate_limit(
@@ -190,3 +194,12 @@ async def get_current_actor(
         return ActorContext(is_demo=True, demo_session_id=token)
 
     raise AuthenticationError(ERR_UNAUTHORIZED)
+
+
+def require_demo_session_id(
+    x_demo_session: Annotated[str | None, Header(alias=HEADER_DEMO_SESSION)] = None,
+) -> str:
+    """Validate non-empty demo session header."""
+    if x_demo_session is None or not x_demo_session.strip():
+        raise AuthenticationError(ERR_UNAUTHORIZED)
+    return x_demo_session.strip()

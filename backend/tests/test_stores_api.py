@@ -11,15 +11,18 @@ from fastapi.testclient import TestClient
 
 from app.constants import (
     API_V1_PREFIX,
+    DEMO_MAX_ACTIVE_SESSIONS,
     DEMO_MAX_EDITS,
     ERR_CODE_BOUNDARY,
     ERR_CODE_CONFLICT,
+    ERR_CODE_DEMO_CAPACITY,
     ERR_CODE_DEMO_EXPIRED,
     ERR_CODE_DEMO_LIMIT,
     ERR_CODE_FORBIDDEN,
     ERR_CODE_NOT_FOUND,
     ERR_CODE_RATE_LIMIT,
     ERR_CODE_UNAUTHORIZED,
+    ERR_CODE_VALIDATION,
     HEADER_DEMO_SESSION,
     RATE_LIMIT_DEMO_CREATE_MAX,
 )
@@ -198,6 +201,55 @@ class TestStoresApiPhase2(unittest.TestCase):
                     params={"force": "true"},
                 )
                 self.assertEqual(force_del_shelf.status_code, 200)
+
+                unauth_stores = client.get(f"{API_V1_PREFIX}/stores")
+                self.assertEqual(unauth_stores.status_code, 401)
+
+                empty_patch = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}",
+                    headers=headers,
+                    json={},
+                )
+                self.assertEqual(empty_patch.status_code, 422)
+                self.assertEqual(empty_patch.json()["code"], ERR_CODE_VALIDATION)
+
+                updated_store = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}",
+                    headers=headers,
+                    json={"name": "Bosphorus Flagship"},
+                )
+                self.assertEqual(updated_store.status_code, 200)
+                self.assertEqual(updated_store.json()["name"], "Bosphorus Flagship")
+
+                overlap_shelf = client.post(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves",
+                    headers=headers,
+                    json={
+                        "shelf_number": 3,
+                        "label": "Overlap",
+                        "rect": {"x": 2.0, "y": 1.5, "width": 3.0, "height": 2.0},
+                    },
+                )
+                self.assertEqual(overlap_shelf.status_code, 409)
+                self.assertEqual(overlap_shelf.json()["code"], ERR_CODE_CONFLICT)
+
+                oob_shelf = client.post(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves",
+                    headers=headers,
+                    json={
+                        "shelf_number": 4,
+                        "label": "OutOfBounds",
+                        "rect": {"x": 18.0, "y": 1.0, "width": 4.0, "height": 2.0},
+                    },
+                )
+                self.assertEqual(oob_shelf.status_code, 400)
+                self.assertEqual(oob_shelf.json()["code"], ERR_CODE_BOUNDARY)
+
+                del_prod = client.delete(
+                    f"{API_V1_PREFIX}/stores/{store_id}/products/{product_id}",
+                    headers=headers,
+                )
+                self.assertEqual(del_prod.status_code, 200)
 
                 del_store = client.delete(
                     f"{API_V1_PREFIX}/stores/{store_id}",
@@ -392,7 +444,7 @@ class TestStoresApiPhase2(unittest.TestCase):
                 self.assertEqual(after_end.status_code, 410)
                 self.assertEqual(after_end.json()["code"], ERR_CODE_DEMO_EXPIRED)
 
-    def test_demo_session_creation_ip_rate_limit(self) -> None:
+    def test_demo_session_creation_ip_rate_limit_and_capacity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             settings = make_test_settings(db_path=str(Path(tmp_dir) / "ratelimit.db"))
             app = create_app(settings)
@@ -405,3 +457,14 @@ class TestStoresApiPhase2(unittest.TestCase):
                 self.assertEqual(blocked.status_code, 429)
                 self.assertEqual(blocked.json()["code"], ERR_CODE_RATE_LIMIT)
                 self.assertIn("retry-after", blocked.headers)
+
+                # Fill manager capacity and bypass IP limit via fresh limiter reset.
+                app.state.rate_limiter._buckets.clear()
+                app.state.demo_manager._max_sessions = DEMO_MAX_ACTIVE_SESSIONS
+                for _ in range(DEMO_MAX_ACTIVE_SESSIONS - RATE_LIMIT_DEMO_CREATE_MAX):
+                    app.state.rate_limiter._buckets.clear()
+                    self.assertEqual(client.post(f"{API_V1_PREFIX}/demo/session").status_code, 201)
+                app.state.rate_limiter._buckets.clear()
+                cap_resp = client.post(f"{API_V1_PREFIX}/demo/session")
+                self.assertEqual(cap_resp.status_code, 503)
+                self.assertEqual(cap_resp.json()["code"], ERR_CODE_DEMO_CAPACITY)

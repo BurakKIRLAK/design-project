@@ -447,6 +447,9 @@ function closeModal(modalId) {
   if (modal) {
     modal.hidden = true;
   }
+  if (modalId === "modal-confirm") {
+    state.confirmCallback = null;
+  }
   if (
     !getVisibleModal() &&
     state.lastFocusedBeforeModal &&
@@ -458,6 +461,7 @@ function closeModal(modalId) {
 }
 
 function closeAllModals() {
+  state.confirmCallback = null;
   document.querySelectorAll(".modal-backdrop").forEach((modal) => {
     modal.hidden = true;
   });
@@ -506,6 +510,7 @@ function openConfirmModal({ title, message, onConfirm }) {
 
 function getActionLockButtons() {
   return [
+    getEl("store-switcher"),
     getEl("btn-new-store"),
     getEl("btn-auth-action"),
     getEl("btn-add-shelf"),
@@ -532,6 +537,7 @@ async function withActionLock(task) {
   } finally {
     state.isActionLocked = false;
     setLoading(false, getActionLockButtons());
+    renderStoreSwitcher();
     renderModeControls();
     renderInspector();
   }
@@ -622,6 +628,14 @@ function applyInputConstraintsFromConfig() {
     getEl(id).step = step;
   }
 
+  getEl("new-store-name").maxLength = TEXT_LIMITS.MAX_NAME;
+  getEl("new-store-location").maxLength = TEXT_LIMITS.MAX_LOCATION;
+  getEl("add-shelf-label").maxLength = TEXT_LIMITS.MAX_LABEL;
+  getEl("edit-shelf-label").maxLength = TEXT_LIMITS.MAX_LABEL;
+  getEl("login-username").minLength = TEXT_LIMITS.MIN_USERNAME;
+  getEl("login-username").maxLength = TEXT_LIMITS.MAX_USERNAME;
+  getEl("login-password").minLength = TEXT_LIMITS.MIN_PASSWORD;
+  getEl("login-password").maxLength = TEXT_LIMITS.MAX_PASSWORD_BYTES;
   getEl("product-name").maxLength = TEXT_LIMITS.MAX_NAME;
   getEl("product-barcode").minLength = barcodeLimits.min_length;
   getEl("product-barcode").maxLength = barcodeLimits.max_length;
@@ -702,10 +716,7 @@ async function handleProductSubmit(evt) {
         if (created.demo_status) {
           updateDemoStatus(created.demo_status);
         }
-        const targetShelf = (store.shelves || []).find((s) => s.shelf_number === created.shelf_number);
-        if (targetShelf) {
-          targetShelf.products = [...(targetShelf.products || []), created];
-        }
+        addProductToLocalStore(store, created);
         state.selectedShelfNumber = created.shelf_number;
         closeModal("modal-product");
         syncStoreDataToCanvas();
@@ -718,16 +729,24 @@ async function handleProductSubmit(evt) {
   });
 }
 
-function replaceProductInStore(store, updatedProduct) {
+function removeProductFromLocalStore(store, productId) {
   for (const shelf of store.shelves || []) {
-    shelf.products = (shelf.products || []).filter((p) => p.product_id !== updatedProduct.product_id);
+    shelf.products = (shelf.products || []).filter((item) => item.product_id !== productId);
   }
+}
+
+function addProductToLocalStore(store, product) {
   const targetShelf = (store.shelves || []).find(
-    (s) => s.shelf_number === updatedProduct.shelf_number
+    (shelf) => shelf.shelf_number === product.shelf_number
   );
   if (targetShelf) {
-    targetShelf.products = [...(targetShelf.products || []), updatedProduct];
+    targetShelf.products = [...(targetShelf.products || []), product];
   }
+}
+
+function replaceProductInStore(store, updatedProduct) {
+  removeProductFromLocalStore(store, updatedProduct.product_id);
+  addProductToLocalStore(store, updatedProduct);
 }
 
 function requestDeleteProduct(product) {
@@ -745,11 +764,7 @@ function requestDeleteProduct(product) {
           if (result && result.demo_status) {
             updateDemoStatus(result.demo_status);
           }
-          for (const shelf of store.shelves || []) {
-            shelf.products = (shelf.products || []).filter(
-              (item) => item.product_id !== product.product_id
-            );
-          }
+          removeProductFromLocalStore(store, product.product_id);
           syncStoreDataToCanvas();
           triggerHaptic();
           showAlert(`Removed '${product.name}'.`, ALERT_TYPES.SUCCESS);
@@ -949,12 +964,20 @@ async function handleShelfCommitRect(shelfNumber, nextRect, prevRect) {
   }
 }
 
+function parseSnappedInput(rawValue) {
+  if (typeof rawValue !== "string" || !rawValue.trim()) {
+    return rawValue;
+  }
+  const num = Number(rawValue);
+  return Number.isFinite(num) ? snapToGrid(num) : rawValue;
+}
+
 async function handleCreateStoreSubmit(evt) {
   evt.preventDefault();
   const name = getEl("new-store-name").value;
   const location = getEl("new-store-location").value;
-  const width = snapToGrid(Number(getEl("new-store-width").value));
-  const height = snapToGrid(Number(getEl("new-store-height").value));
+  const width = parseSnappedInput(getEl("new-store-width").value);
+  const height = parseSnappedInput(getEl("new-store-height").value);
 
   const validationError = validateStoreForm({ name, location, width, height });
   if (validationError) {
@@ -987,12 +1010,12 @@ async function handleCreateStoreSubmit(evt) {
 async function handleAddShelfSubmit(evt) {
   evt.preventDefault();
   const store = getActiveStore();
-  const shelfNumber = Number(getEl("add-shelf-number").value);
+  const shelfNumber = getEl("add-shelf-number").value;
   const label = getEl("add-shelf-label").value;
-  const x = snapToGrid(Number(getEl("add-shelf-x").value));
-  const y = snapToGrid(Number(getEl("add-shelf-y").value));
-  const width = snapToGrid(Number(getEl("add-shelf-w").value));
-  const height = snapToGrid(Number(getEl("add-shelf-h").value));
+  const x = parseSnappedInput(getEl("add-shelf-x").value);
+  const y = parseSnappedInput(getEl("add-shelf-y").value);
+  const width = parseSnappedInput(getEl("add-shelf-w").value);
+  const height = parseSnappedInput(getEl("add-shelf-h").value);
 
   const validationError = validateShelfForm({
     shelfNumber,
@@ -1011,7 +1034,7 @@ async function handleAddShelfSubmit(evt) {
   await withActionLock(async () => {
     try {
       const created = await addShelf(store.supermarket_id, {
-        shelf_number: shelfNumber,
+        shelf_number: Number(shelfNumber),
         label: label.trim(),
         rect: { x, y, width, height },
       });
@@ -1045,10 +1068,10 @@ async function handleSaveInspectorSubmit(evt) {
   }
 
   const label = getEl("edit-shelf-label").value;
-  const x = snapToGrid(Number(getEl("edit-shelf-x").value));
-  const y = snapToGrid(Number(getEl("edit-shelf-y").value));
-  const width = snapToGrid(Number(getEl("edit-shelf-w").value));
-  const height = snapToGrid(Number(getEl("edit-shelf-h").value));
+  const x = parseSnappedInput(getEl("edit-shelf-x").value);
+  const y = parseSnappedInput(getEl("edit-shelf-y").value);
+  const width = parseSnappedInput(getEl("edit-shelf-w").value);
+  const height = parseSnappedInput(getEl("edit-shelf-h").value);
 
   const validationError = validateShelfForm({
     shelfNumber: shelf.shelf_number,
@@ -1220,36 +1243,51 @@ function suggestNextShelfNumber(store) {
   return Math.min(RUNTIME_CONFIG.shelf_limits.max_number, maxNum + 1);
 }
 
-function bindDomEvents() {
+function bindTopBarEvents() {
   getEl("btn-alert-close").addEventListener("click", hideAlert);
-
   getEl("store-switcher").addEventListener("change", (evt) => {
     selectActiveStore(evt.target.value || null);
   });
-
   getEl("btn-new-store").addEventListener("click", () => {
     openModal("modal-new-store");
   });
-
   getEl("btn-auth-action").addEventListener("click", async () => {
     if (state.user) {
       setAuthToken(null);
       state.user = null;
-      await withActionLock(() => ensureDemoSession());
-      showAlert("Signed out. Returned to demo mode.", ALERT_TYPES.INFO);
+      renderTopBarStatus();
+      await withActionLock(async () => {
+        try {
+          await ensureDemoSession();
+          showAlert("Signed out. Returned to demo mode.", ALERT_TYPES.INFO);
+        } catch (err) {
+          showAlert(err.message || "Could not start demo session.", ALERT_TYPES.ERROR);
+        }
+      });
       return;
     }
     openModal("modal-login");
   });
-
   getEl("demo-badge").addEventListener("click", () => {
     if (!state.demoStatus) {
+      return;
+    }
+    const maxEdits = state.demoStatus.max_edits || RUNTIME_CONFIG.demo_limits.max_edits;
+    const remainingSeconds =
+      state.demoExpiresAtMs === null
+        ? state.demoStatus.expires_in_seconds
+        : Math.max(0, Math.floor((state.demoExpiresAtMs - Date.now()) / 1000));
+    if (remainingSeconds <= 0) {
+      showDemoLimitModal({
+        title: "Demo Session Expired",
+        message: "Your temporary demo session expired. Start a new demo or sign in as a manager.",
+      });
       return;
     }
     if (state.demoStatus.remaining_edits <= 0) {
       showDemoLimitModal({
         title: "Demo Edit Limit Reached",
-        message: "You have used all 25 demo edits. Restart the demo or sign in as a manager.",
+        message: `You have used all ${maxEdits} demo edits. Restart the demo or sign in as a manager.`,
       });
       return;
     }
@@ -1258,7 +1296,9 @@ function bindDomEvents() {
       ALERT_TYPES.INFO
     );
   });
+}
 
+function bindSearchAndFloorEvents() {
   getEl("product-search-input").addEventListener("input", (evt) => {
     handleSearchInput(evt.target.value);
   });
@@ -1266,10 +1306,8 @@ function bindDomEvents() {
     clearSearchState();
     getEl("product-search-input").focus();
   });
-
   getEl("tab-btn-products").addEventListener("click", () => setDrawerTab("products"));
   getEl("tab-btn-layout").addEventListener("click", () => setDrawerTab("layout"));
-
   getEl("btn-open-add-product").addEventListener("click", () => {
     const shelf = getSelectedShelf();
     if (!shelf) {
@@ -1278,9 +1316,7 @@ function bindDomEvents() {
     }
     openProductModal(shelf.shelf_number, null);
   });
-
   getEl("btn-mode-toggle").addEventListener("click", toggleEditMode);
-
   getEl("btn-add-shelf").addEventListener("click", () => {
     const store = getActiveStore();
     if (!store) {
@@ -1294,27 +1330,19 @@ function bindDomEvents() {
     getEl("add-shelf-number").value = String(suggestNextShelfNumber(store));
     openModal("modal-add-shelf");
   });
+  getEl("btn-zoom-reset").addEventListener("click", () => mapCanvas && mapCanvas.resetZoom());
+  getEl("btn-zoom-in").addEventListener(
+    "click",
+    () => mapCanvas && mapCanvas.zoomBy(CANVAS_CONFIG.ZOOM_STEP_FACTOR)
+  );
+  getEl("btn-zoom-out").addEventListener(
+    "click",
+    () => mapCanvas && mapCanvas.zoomBy(1 / CANVAS_CONFIG.ZOOM_STEP_FACTOR)
+  );
+  getEl("btn-inspector-close").addEventListener("click", () => selectShelfOnMap(null));
+}
 
-  getEl("btn-zoom-reset").addEventListener("click", () => {
-    if (mapCanvas) {
-      mapCanvas.resetZoom();
-    }
-  });
-  getEl("btn-zoom-in").addEventListener("click", () => {
-    if (mapCanvas) {
-      mapCanvas.zoomBy(CANVAS_CONFIG.ZOOM_STEP_FACTOR);
-    }
-  });
-  getEl("btn-zoom-out").addEventListener("click", () => {
-    if (mapCanvas) {
-      mapCanvas.zoomBy(1 / CANVAS_CONFIG.ZOOM_STEP_FACTOR);
-    }
-  });
-
-  getEl("btn-inspector-close").addEventListener("click", () => {
-    selectShelfOnMap(null);
-  });
-
+function bindFormAndModalEvents() {
   getEl("form-new-store").addEventListener("submit", handleCreateStoreSubmit);
   getEl("form-add-shelf").addEventListener("submit", handleAddShelfSubmit);
   getEl("form-product").addEventListener("submit", handleProductSubmit);
@@ -1342,7 +1370,9 @@ function bindDomEvents() {
       closeModal(button.getAttribute("data-close-modal"));
     });
   });
+}
 
+function bindGlobalEvents() {
   document.addEventListener("click", (evt) => {
     const wrapper = document.querySelector(".search-wrapper");
     if (wrapper && evt.target instanceof Node && !wrapper.contains(evt.target)) {
@@ -1373,8 +1403,7 @@ function bindDomEvents() {
       return;
     }
     const tag = evt.target && evt.target.tagName ? evt.target.tagName.toLowerCase() : "";
-    const isTyping = tag === "input" || tag === "textarea" || tag === "select";
-    if (isTyping) {
+    if (tag === "input" || tag === "textarea" || tag === "select") {
       return;
     }
     if (evt.key.toLowerCase() === "e") {
@@ -1387,29 +1416,45 @@ function bindDomEvents() {
   });
 }
 
+function bindDomEvents() {
+  bindTopBarEvents();
+  bindSearchAndFloorEvents();
+  bindFormAndModalEvents();
+  bindGlobalEvents();
+}
+
 async function bootApp() {
   bindDomEvents();
   setApiLifecycleHandlers({
     onDemoExpired: () => {
+      closeAllModals();
       showDemoLimitModal({
         title: "Demo Session Expired",
         message: "Your temporary demo session expired. Start a new demo or sign in as a manager.",
       });
     },
     onDemoLimitReached: () => {
+      closeAllModals();
       if (state.demoStatus) {
         state.demoStatus.remaining_edits = 0;
         renderTopBarStatus();
       }
+      const maxEdits = state.demoStatus?.max_edits || RUNTIME_CONFIG.demo_limits.max_edits;
       showDemoLimitModal({
         title: "Demo Edit Limit Reached",
-        message: "You reached the 25-edit demo limit. Restart the demo or sign in to continue.",
+        message: `You reached the ${maxEdits}-edit demo limit. Restart the demo or sign in to continue.`,
       });
     },
     onUnauthorized: async () => {
+      closeAllModals();
       state.user = null;
+      renderTopBarStatus();
       showAlert("Session expired. Switched back to demo mode.", ALERT_TYPES.WARNING);
-      await ensureDemoSession();
+      try {
+        await ensureDemoSession();
+      } catch (err) {
+        showAlert(err.message || "Failed to start demo session.", ALERT_TYPES.ERROR);
+      }
     },
   });
 

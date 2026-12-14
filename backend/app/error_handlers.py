@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.constants import (
+    AUTH_SCHEME_BEARER,
     ERR_CODE_BOUNDARY,
     ERR_CODE_CONFLICT,
     ERR_CODE_DEMO_CAPACITY,
@@ -24,6 +25,8 @@ from app.constants import (
     ERR_CODE_VALIDATION,
     ERR_INTERNAL_SERVER,
     ERR_VALIDATION_FAILED,
+    HEADER_RETRY_AFTER,
+    HEADER_WWW_AUTHENTICATE,
 )
 from app.exceptions import (
     AuthenticationError,
@@ -75,7 +78,7 @@ async def _handle_not_found_error(_: Request, exc: ItemNotFoundError) -> JSONRes
 
 async def _handle_auth_error(_: Request, exc: AuthenticationError) -> JSONResponse:
     response = _error_response(status.HTTP_401_UNAUTHORIZED, ERR_CODE_UNAUTHORIZED, str(exc))
-    response.headers["WWW-Authenticate"] = "Bearer"
+    response.headers[HEADER_WWW_AUTHENTICATE] = AUTH_SCHEME_BEARER
     return response
 
 
@@ -102,7 +105,7 @@ async def _handle_demo_capacity_error(request: Request, exc: DemoCapacityError) 
 async def _handle_rate_limit_error(request: Request, exc: RateLimitError) -> JSONResponse:
     _logger.warning("Rate limit exceeded on %s %s", request.method, request.url.path)
     response = _error_response(status.HTTP_429_TOO_MANY_REQUESTS, ERR_CODE_RATE_LIMIT, str(exc))
-    response.headers["Retry-After"] = str(exc.retry_after_seconds)
+    response.headers[HEADER_RETRY_AFTER] = str(exc.retry_after_seconds)
     return response
 
 

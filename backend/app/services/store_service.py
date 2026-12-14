@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import TypeVar
 
 from app.constants import ERR_EMPTY_UPDATE, ERR_ITEM_NOT_FOUND, ERR_UNAUTHORIZED
 from app.exceptions import AuthenticationError, ItemNotFoundError, ValidationError
@@ -37,6 +39,8 @@ from app.schemas import (
 )
 from app.storage.demo_store import DemoSession, DemoSessionManager
 from app.storage.store_repository import StoreProductRef, StoreRepository
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -152,9 +156,8 @@ class StoreService:
     async def list_stores(self, actor: ActorContext) -> SupermarketListResponse:
         """List supermarkets belonging to actor."""
         if actor.is_demo:
-            session_id = self._require_demo_id(actor)
-            stores, status = await self._demo_manager.run_read_op(
-                session_id,
+            stores, status = await self._run_demo_read(
+                actor,
                 lambda session: list(session.stores.values()),
             )
             return SupermarketListResponse(
@@ -181,26 +184,25 @@ class StoreService:
             )
         )
         if actor.is_demo:
-            session_id = self._require_demo_id(actor)
 
             def _op(session: DemoSession) -> Supermarket:
                 session.stores[store.supermarket_id] = store
                 return store
 
-            created, status = await self._demo_manager.run_mutating_op(session_id, _op)
+            created, status = await self._run_demo_mutation(actor, _op)
             return _store_to_response(created, demo_status=status)
 
-        owner_id = self._require_owner_id(actor)
-        async with self._store_locks.for_owner(owner_id):
-            created = await self._store_repo.create_supermarket(store, owner_id)
+        created = await self._run_owner_mutation(
+            actor,
+            lambda owner_id: self._store_repo.create_supermarket(store, owner_id),
+        )
         return _store_to_response(created)
 
     async def get_store(self, target: StoreTarget) -> SupermarketResponse:
         """Get single supermarket for actor."""
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
-            store, status = await self._demo_manager.run_read_op(
-                session_id,
+            store, status = await self._run_demo_read(
+                target.actor,
                 lambda session: self._get_demo_store(session, target.supermarket_id),
             )
             return _store_to_response(store, demo_status=status)
@@ -219,27 +221,26 @@ class StoreService:
             raise ValidationError(ERR_EMPTY_UPDATE)
 
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
 
             def _op(session: DemoSession) -> Supermarket:
                 store = self._get_demo_store(session, target.supermarket_id)
                 self._apply_store_updates(store, payload)
                 return store
 
-            updated, status = await self._demo_manager.run_mutating_op(session_id, _op)
+            updated, status = await self._run_demo_mutation(target.actor, _op)
             return _store_to_response(updated, demo_status=status)
 
-        owner_id = self._require_owner_id(target.actor)
-        async with self._store_locks.for_owner(owner_id):
+        async def _persist(owner_id: str) -> Supermarket:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             self._apply_store_updates(store, payload)
-            await self._store_repo.update_supermarket(store, owner_id)
-        return _store_to_response(store)
+            return await self._store_repo.update_supermarket(store, owner_id)
+
+        updated = await self._run_owner_mutation(target.actor, _persist)
+        return _store_to_response(updated)
 
     async def delete_store(self, target: StoreTarget) -> DeleteResponse:
         """Delete owned supermarket and contents."""
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
 
             def _op(session: DemoSession) -> None:
                 if target.supermarket_id not in session.stores:
@@ -251,12 +252,13 @@ class StoreService:
                     )
                 del session.stores[target.supermarket_id]
 
-            _, status = await self._demo_manager.run_mutating_op(session_id, _op)
+            _, status = await self._run_demo_mutation(target.actor, _op)
             return DeleteResponse(deleted=True, demo_status=status)
 
-        owner_id = self._require_owner_id(target.actor)
-        async with self._store_locks.for_owner(owner_id):
-            await self._store_repo.delete_supermarket(target.supermarket_id, owner_id)
+        await self._run_owner_mutation(
+            target.actor,
+            lambda owner_id: self._store_repo.delete_supermarket(target.supermarket_id, owner_id),
+        )
         return DeleteResponse(deleted=True)
 
     async def add_shelf(self, target: StoreTarget, payload: ShelfCreate) -> ShelfResponse:
@@ -274,22 +276,22 @@ class StoreService:
             )
         )
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
 
             def _op(session: DemoSession) -> Shelf:
                 store = self._get_demo_store(session, target.supermarket_id)
                 store.add_shelf(shelf)
                 return shelf
 
-            created, status = await self._demo_manager.run_mutating_op(session_id, _op)
+            created, status = await self._run_demo_mutation(target.actor, _op)
             return _shelf_to_response(created, demo_status=status)
 
-        owner_id = self._require_owner_id(target.actor)
-        async with self._store_locks.for_owner(owner_id):
+        async def _persist(owner_id: str) -> Shelf:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             store.add_shelf(shelf)
-            await self._store_repo.add_shelf(target.supermarket_id, shelf)
-        return _shelf_to_response(shelf)
+            return await self._store_repo.add_shelf(target.supermarket_id, shelf)
+
+        created = await self._run_owner_mutation(target.actor, _persist)
+        return _shelf_to_response(created)
 
     async def update_shelf(self, target: ShelfTarget, payload: ShelfUpdate) -> ShelfResponse:
         """Update shelf geometry or label."""
@@ -297,39 +299,39 @@ class StoreService:
             raise ValidationError(ERR_EMPTY_UPDATE)
 
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
 
             def _op(session: DemoSession) -> Shelf:
                 store = self._get_demo_store(session, target.supermarket_id)
                 return self._apply_shelf_updates(store, target.shelf_number, payload)
 
-            updated, status = await self._demo_manager.run_mutating_op(session_id, _op)
+            updated, status = await self._run_demo_mutation(target.actor, _op)
             return _shelf_to_response(updated, demo_status=status)
 
-        owner_id = self._require_owner_id(target.actor)
-        async with self._store_locks.for_owner(owner_id):
+        async def _persist(owner_id: str) -> Shelf:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             updated = self._apply_shelf_updates(store, target.shelf_number, payload)
-            await self._store_repo.update_shelf(target.supermarket_id, updated)
+            return await self._store_repo.update_shelf(target.supermarket_id, updated)
+
+        updated = await self._run_owner_mutation(target.actor, _persist)
         return _shelf_to_response(updated)
 
     async def delete_shelf(self, target: ShelfTarget, force: bool = False) -> DeleteResponse:
         """Delete shelf enforcing emptiness guard."""
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
 
             def _op(session: DemoSession) -> None:
                 store = self._get_demo_store(session, target.supermarket_id)
                 store.remove_shelf(target.shelf_number, force=force)
 
-            _, status = await self._demo_manager.run_mutating_op(session_id, _op)
+            _, status = await self._run_demo_mutation(target.actor, _op)
             return DeleteResponse(deleted=True, demo_status=status)
 
-        owner_id = self._require_owner_id(target.actor)
-        async with self._store_locks.for_owner(owner_id):
+        async def _persist(owner_id: str) -> None:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             store.remove_shelf(target.shelf_number, force=force)
             await self._store_repo.remove_shelf(target.supermarket_id, target.shelf_number, force)
+
+        await self._run_owner_mutation(target.actor, _persist)
         return DeleteResponse(deleted=True)
 
     async def add_product(
@@ -348,22 +350,24 @@ class StoreService:
             )
         )
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
 
             def _op(session: DemoSession) -> Product:
                 store = self._get_demo_store(session, target.supermarket_id)
                 store.add_product(product)
                 return product
 
-            created, status = await self._demo_manager.run_mutating_op(session_id, _op)
+            created, status = await self._run_demo_mutation(target.actor, _op)
             return _product_to_response(created, demo_status=status)
 
-        owner_id = self._require_owner_id(target.actor)
-        async with self._store_locks.for_owner(owner_id):
+        async def _persist(owner_id: str) -> Product:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             store.add_product(product)
-            await self._store_repo.add_product(StoreProductRef(target.supermarket_id, product))
-        return _product_to_response(product)
+            return await self._store_repo.add_product(
+                StoreProductRef(target.supermarket_id, product)
+            )
+
+        created = await self._run_owner_mutation(target.actor, _persist)
+        return _product_to_response(created)
 
     async def update_product(
         self,
@@ -386,39 +390,41 @@ class StoreService:
             shelf_number=payload.shelf_number,
         )
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
 
             def _op(session: DemoSession) -> Product:
                 store = self._get_demo_store(session, target.supermarket_id)
                 return store.update_product(target.product_id, update_spec)
 
-            updated, status = await self._demo_manager.run_mutating_op(session_id, _op)
+            updated, status = await self._run_demo_mutation(target.actor, _op)
             return _product_to_response(updated, demo_status=status)
 
-        owner_id = self._require_owner_id(target.actor)
-        async with self._store_locks.for_owner(owner_id):
+        async def _persist(owner_id: str) -> Product:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             updated = store.update_product(target.product_id, update_spec)
-            await self._store_repo.update_product(StoreProductRef(target.supermarket_id, updated))
+            return await self._store_repo.update_product(
+                StoreProductRef(target.supermarket_id, updated)
+            )
+
+        updated = await self._run_owner_mutation(target.actor, _persist)
         return _product_to_response(updated)
 
     async def delete_product(self, target: ProductTarget) -> DeleteResponse:
         """Delete product from store shelf."""
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
 
             def _op(session: DemoSession) -> None:
                 store = self._get_demo_store(session, target.supermarket_id)
                 store.remove_product(target.product_id)
 
-            _, status = await self._demo_manager.run_mutating_op(session_id, _op)
+            _, status = await self._run_demo_mutation(target.actor, _op)
             return DeleteResponse(deleted=True, demo_status=status)
 
-        owner_id = self._require_owner_id(target.actor)
-        async with self._store_locks.for_owner(owner_id):
+        async def _persist(owner_id: str) -> None:
             store = await self._get_owned_store(target.supermarket_id, owner_id)
             store.remove_product(target.product_id)
             await self._store_repo.delete_product(target.supermarket_id, target.product_id)
+
+        await self._run_owner_mutation(target.actor, _persist)
         return DeleteResponse(deleted=True)
 
     async def search_products(
@@ -429,7 +435,6 @@ class StoreService:
         """Search products by name or barcode."""
         cleaned = query_text.strip().lower()
         if target.actor.is_demo:
-            session_id = self._require_demo_id(target.actor)
 
             def _op(session: DemoSession) -> list[Product]:
                 store = self._get_demo_store(session, target.supermarket_id)
@@ -443,7 +448,7 @@ class StoreService:
                 ]
                 return sorted(matches, key=lambda item: item.name.lower())
 
-            found, status = await self._demo_manager.run_read_op(session_id, _op)
+            found, status = await self._run_demo_read(target.actor, _op)
             return ProductSearchResponse(
                 products=[_product_to_response(product) for product in found],
                 demo_status=status,
@@ -453,6 +458,31 @@ class StoreService:
         await self._get_owned_store(target.supermarket_id, owner_id)
         found = await self._store_repo.search_products(target.supermarket_id, query_text)
         return ProductSearchResponse(products=[_product_to_response(product) for product in found])
+
+    async def _run_demo_read(
+        self,
+        actor: ActorContext,
+        operation: Callable[[DemoSession], _T],
+    ) -> tuple[_T, DemoStatusResponse]:
+        session_id = self._require_demo_id(actor)
+        return await self._demo_manager.run_read_op(session_id, operation)
+
+    async def _run_demo_mutation(
+        self,
+        actor: ActorContext,
+        operation: Callable[[DemoSession], _T],
+    ) -> tuple[_T, DemoStatusResponse]:
+        session_id = self._require_demo_id(actor)
+        return await self._demo_manager.run_mutating_op(session_id, operation)
+
+    async def _run_owner_mutation(
+        self,
+        actor: ActorContext,
+        operation: Callable[[str], Awaitable[_T]],
+    ) -> _T:
+        owner_id = self._require_owner_id(actor)
+        async with self._store_locks.for_owner(owner_id):
+            return await operation(owner_id)
 
     def _require_owner_id(self, actor: ActorContext) -> str:
         if actor.user is None:

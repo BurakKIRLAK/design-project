@@ -105,8 +105,12 @@ class TestDemoAndRateLimit(unittest.IsolatedAsyncioTestCase):
             await limiter.check("10.0.0.1", rule)
         self.assertGreaterEqual(ctx.exception.retry_after_seconds, 1)
 
-        await limiter.check("10.0.0.2", rule)
-        await limiter.check("10.0.0.3", rule)
-
+        # Verify window expiry before eviction happens.
         clock.advance(61.0)
         await limiter.check("10.0.0.1", rule)
+        await limiter.check("10.0.0.1", rule)
+
+        # Verify bounded key eviction preserves capacity.
+        await limiter.check("10.0.0.2", rule)
+        await limiter.check("10.0.0.3", rule)
+        self.assertLessEqual(len(limiter._buckets), 2)

@@ -353,18 +353,7 @@ class StoreRepository:
                     (supermarket_id, pattern, pattern),
                 )
 
-        return [
-            Product(
-                ProductSpec(
-                    product_id=str(row["product_id"]),
-                    name=str(row["name"]),
-                    barcode=str(row["barcode"]),
-                    expiration_date=str(row["expiration_date"]),
-                    shelf_number=int(row["shelf_number"]),
-                )
-            )
-            for row in rows
-        ]
+        return [self._row_to_product(row) for row in rows]
 
     async def _fetch_all(
         self,
@@ -374,6 +363,41 @@ class StoreRepository:
     ) -> list[aiosqlite.Row]:
         async with conn.execute(query, params) as cursor:
             return list(await cursor.fetchall())
+
+    def _row_to_store(self, row: aiosqlite.Row) -> Supermarket:
+        return Supermarket(
+            SupermarketSpec(
+                supermarket_id=str(row["supermarket_id"]),
+                name=str(row["name"]),
+                location=str(row["location"]),
+                size=Dimensions(width=float(row["width"]), height=float(row["height"])),
+            )
+        )
+
+    def _row_to_shelf(self, row: aiosqlite.Row) -> Shelf:
+        return Shelf(
+            ShelfSpec(
+                shelf_number=int(row["shelf_number"]),
+                label=str(row["label"]),
+                rect=FloorRect(
+                    x=float(row["x"]),
+                    y=float(row["y"]),
+                    width=float(row["width"]),
+                    height=float(row["height"]),
+                ),
+            )
+        )
+
+    def _row_to_product(self, row: aiosqlite.Row) -> Product:
+        return Product(
+            ProductSpec(
+                product_id=str(row["product_id"]),
+                name=str(row["name"]),
+                barcode=str(row["barcode"]),
+                expiration_date=str(row["expiration_date"]),
+                shelf_number=int(row["shelf_number"]),
+            )
+        )
 
     def _assemble_stores(
         self,
@@ -385,48 +409,18 @@ class StoreRepository:
         ordered_stores: list[Supermarket] = []
 
         for row in store_rows:
-            store = Supermarket(
-                SupermarketSpec(
-                    supermarket_id=str(row["supermarket_id"]),
-                    name=str(row["name"]),
-                    location=str(row["location"]),
-                    size=Dimensions(width=float(row["width"]), height=float(row["height"])),
-                )
-            )
+            store = self._row_to_store(row)
             stores_by_id[store.supermarket_id] = store
             ordered_stores.append(store)
 
         for row in shelf_rows:
             target_store = stores_by_id.get(str(row["supermarket_id"]))
-            if target_store is None:
-                continue
-            shelf = Shelf(
-                ShelfSpec(
-                    shelf_number=int(row["shelf_number"]),
-                    label=str(row["label"]),
-                    rect=FloorRect(
-                        x=float(row["x"]),
-                        y=float(row["y"]),
-                        width=float(row["width"]),
-                        height=float(row["height"]),
-                    ),
-                )
-            )
-            target_store.add_shelf(shelf)
+            if target_store is not None:
+                target_store.add_shelf(self._row_to_shelf(row))
 
         for row in product_rows:
             target_store = stores_by_id.get(str(row["supermarket_id"]))
-            if target_store is None:
-                continue
-            product = Product(
-                ProductSpec(
-                    product_id=str(row["product_id"]),
-                    name=str(row["name"]),
-                    barcode=str(row["barcode"]),
-                    expiration_date=str(row["expiration_date"]),
-                    shelf_number=int(row["shelf_number"]),
-                )
-            )
-            target_store.add_product(product)
+            if target_store is not None:
+                target_store.add_product(self._row_to_product(row))
 
         return ordered_stores

@@ -20,7 +20,14 @@ from app.exceptions import (
     ShelfNotEmptyError,
     ValidationError,
 )
-from app.models import Dimensions, FloorRect, Supermarket, SupermarketSpec
+from app.models import (
+    Dimensions,
+    FloorRect,
+    Position,
+    ProductUpdateSpec,
+    Supermarket,
+    SupermarketSpec,
+)
 from tests.helpers import make_product, make_shelf, make_supermarket
 
 
@@ -155,3 +162,36 @@ class TestSupermarket(unittest.TestCase):
             store.add_product(make_product(shelf_number=99))
         with self.assertRaises(ItemNotFoundError):
             store.remove_shelf(99)
+
+    def test_update_product_atomic_move_and_barcode_rollback(self) -> None:
+        store = make_supermarket()
+        store.add_shelf(make_shelf(1, FloorRect(0.0, 0.0, 2.0, 1.0)))
+        store.add_shelf(make_shelf(2, FloorRect(3.0, 0.0, 2.0, 1.0)))
+        store.add_product(make_product("p1", barcode="869000000001", shelf_number=1))
+        store.add_product(make_product("p2", barcode="869000000002", shelf_number=2))
+
+        with self.assertRaises(DuplicateBarcodeError):
+            store.update_product("p1", ProductUpdateSpec(barcode="869000000002"))
+        self.assertEqual(store.find_product_by_id("p1").barcode, "869000000001")
+
+        with self.assertRaises(ItemNotFoundError):
+            store.update_product("p1", ProductUpdateSpec(shelf_number=99))
+        self.assertTrue(store.get_shelf(1).has_products())
+
+        moved = store.update_product(
+            "p1",
+            ProductUpdateSpec(name="Moved Milk", barcode="869000000009", shelf_number=2),
+        )
+        self.assertEqual(moved.shelf_number, 2)
+        self.assertFalse(store.get_shelf(1).has_products())
+        self.assertTrue(store.has_barcode("869000000009"))
+        self.assertFalse(store.has_barcode("869000000001"))
+
+    def test_geometry_value_object_limits_and_invalid_types(self) -> None:
+        bad_num: Any = True
+        for bad_val in (bad_num, float("nan"), float("inf"), -0.1):
+            with self.subTest(bad_val=bad_val), self.assertRaises(ValidationError):
+                Position(bad_val, 0.0)
+        for bad_dim in (0.0, bad_num, float("nan"), -1.0):
+            with self.subTest(bad_dim=bad_dim), self.assertRaises(ValidationError):
+                Dimensions(bad_dim, 1.0)

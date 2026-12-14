@@ -13,15 +13,17 @@ from app.models.user import User, UserSpec
 from app.storage.database import DatabaseManager
 
 
-def _row_to_user(row: aiosqlite.Row) -> User:
-    return User(
-        UserSpec(
-            user_id=str(row["user_id"]),
-            username=str(row["username"]),
-            hashed_password=str(row["hashed_password"]),
-            role=str(row["role"]),
-        )
+def _row_to_user_spec(row: aiosqlite.Row) -> UserSpec:
+    return UserSpec(
+        user_id=str(row["user_id"]),
+        username=str(row["username"]),
+        hashed_password=str(row["hashed_password"]),
+        role=str(row["role"]),
     )
+
+
+def _row_to_user(row: aiosqlite.Row) -> User:
+    return User(_row_to_user_spec(row))
 
 
 class UserRepository:
@@ -46,14 +48,7 @@ class UserRepository:
         query = "SELECT user_id, username, hashed_password, role FROM users WHERE user_id = ?"
         async with self._db.connection() as conn, conn.execute(query, (user_id,)) as cursor:
             row = await cursor.fetchone()
-        if row is None:
-            return None
-        return UserSpec(
-            user_id=str(row["user_id"]),
-            username=str(row["username"]),
-            hashed_password=str(row["hashed_password"]),
-            role=str(row["role"]),
-        )
+        return None if row is None else _row_to_user_spec(row)
 
     async def get_by_id(self, user_id: str) -> User | None:
         """Find user by primary ID."""

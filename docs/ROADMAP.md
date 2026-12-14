@@ -73,14 +73,14 @@
 - [x] Add loading badges, delete confirmation popups, clear success/error alerts, and optional light mobile vibration on key touch actions.
 
 ## Phase 5: Code Audits, Testing, Docker, Hosting & Final Docs
-- [ ] Run a **Constants & Magic Literal Audit** across Python and JS files to move hidden hardcoded values into `constants.py` or `constants.js` and verify client-server sync.
-- [ ] Run a **Centralization & Standardization (SSOT) Audit** to merge duplicate helpers, scattered env/log calls, and uneven error/response formats into shared modules without breaking API contracts or business logic.
-- [ ] Run a **Cross-Layer & Protocol Sync Audit** to verify that all JSON field names, date formats, validation rules, error codes, and response handlers match 100% between Python `schemas.py` and JS `api.js` with zero silent mismatches.
-- [ ] Run a **Safe Refactoring (SRP & Testability) Audit** to split oversized functions into small helpers, verify clean dependency injection, keep public API signatures unchanged, and confirm all tests still pass.
-- [ ] Run a **Test Quality & Coverage Audit** to fix any fake-passing tests, verify empty/null inputs, limit values, and error cases are tested without adding extra external test libraries.
-- [ ] Run a **Bug & Security Code Review** across all backend and frontend files to fix logic bugs, silent failures, memory leaks, infinite loops, race conditions, and security flaws.
-- [ ] Run a **UI/UX, Touch, Responsive Clamping & Sync Audit** across portrait phones, tablets, and wide monitors to test Safe Area margins, max-width limits, thumb-zone controls, DPI sharpness, multi-touch conflicts, virtual keyboards, spam clicks, and failed request recovery.
-- [ ] Run a **Performance & Hot-Path Audit** on frequently used paths (canvas drawing, debounced search, SQLite batched loading, and RAM demo cleanup) to cut CPU/RAM waste without over-complicating simple CRUD code.
+- [x] Run a **Constants & Magic Literal Audit** across Python and JS files to move hidden hardcoded values into `constants.py` or `constants.js` and verify client-server sync.
+- [x] Run a **Centralization & Standardization (SSOT) Audit** to merge duplicate helpers, scattered env/log calls, and uneven error/response formats into shared modules without breaking API contracts or business logic.
+- [x] Run a **Cross-Layer & Protocol Sync Audit** to verify that all JSON field names, date formats, validation rules, error codes, and response handlers match 100% between Python `schemas.py` and JS `api.js` with zero silent mismatches.
+- [x] Run a **Safe Refactoring (SRP & Testability) Audit** to split oversized functions into small helpers, verify clean dependency injection, keep public API signatures unchanged, and confirm all tests still pass.
+- [x] Run a **Test Quality & Coverage Audit** to fix any fake-passing tests, verify empty/null inputs, limit values, and error cases are tested without adding extra external test libraries.
+- [x] Run a **Bug & Security Code Review** across all backend and frontend files to fix logic bugs, silent failures, memory leaks, infinite loops, race conditions, and security flaws.
+- [x] Run a **UI/UX, Touch, Responsive Clamping & Sync Audit** across portrait phones, tablets, and wide monitors to test Safe Area margins, max-width limits, thumb-zone controls, DPI sharpness, multi-touch conflicts, virtual keyboards, spam clicks, and failed request recovery.
+- [x] Run a **Performance & Hot-Path Audit** on frequently used paths (canvas drawing, debounced search, SQLite batched loading, and RAM demo cleanup) to cut CPU/RAM waste without over-complicating simple CRUD code.
 - [ ] Containerize the Python backend with **Docker**: create a lightweight `Dockerfile` (based on `python:3.12-slim`, `--no-cache-dir`, non-root user), a `.dockerignore`, and a `docker-compose.yml` running `uvicorn` with `--workers 1`, `.env` config, `/health` check, and a **persistent Docker volume** for the SQLite database file so container rebuilds never lose data.
 - [ ] Deploy the Dockerized backend on the 1GB RAM server and verify low RAM/disk usage and persistent SQLite data across container restarts.
 - [ ] Host the responsive frontend on Vercel with a free `.vercel.app` domain and verify cross-origin `X-Demo-Session` and JWT auth on desktop and mobile Safari/Chrome.

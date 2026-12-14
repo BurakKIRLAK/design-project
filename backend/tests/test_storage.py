@@ -100,5 +100,30 @@ class TestAsyncSQLiteStorage(unittest.IsolatedAsyncioTestCase):
 
             with self.assertRaises(ItemNotFoundError):
                 await store_repo.remove_shelf("s-a", 99, force=False)
+
+            store_b.name = "Updated Branch"
+            await store_repo.update_supermarket(store_b, owner.user_id)
+            updated_b = await store_repo.get_by_id("s-b", owner.user_id)
+            assert updated_b is not None
+            self.assertEqual(updated_b.name, "Updated Branch")
+
+            shelf_b = updated_b.get_shelf(1)
+            shelf_b.label = "Updated Dairy"
+            await store_repo.update_shelf("s-b", shelf_b)
+
+            p2.name = "100% Fresh_Milk\\Bio"
+            p2.barcode = "869000000099"
+            await store_repo.update_product(StoreProductRef("s-b", p2))
+            self.assertEqual(len(await store_repo.search_products("s-b", "fresh_milk\\")), 1)
+            self.assertEqual(len(await store_repo.search_products("s-b", "")), 1)
+
+            await store_repo.delete_product("s-b", "p2")
+            with self.assertRaises(ItemNotFoundError):
+                await store_repo.delete_product("s-b", "p2")
+
+            with self.assertRaises(ItemNotFoundError):
+                await store_repo.delete_supermarket("s-b", "wrong-owner")
+            await store_repo.delete_supermarket("s-b", owner.user_id)
+            self.assertIsNone(await store_repo.get_by_id("s-b", owner.user_id))
         finally:
             await db.close()

@@ -3,13 +3,13 @@
 import {
   ALERT_TYPES,
   EXPIRY_STATUS,
+  FLOAT_TOLERANCE,
+  MS_PER_DAY,
   RUNTIME_CONFIG,
   TEXT_LIMITS,
   UI_TIMERS,
 } from "./constants.js";
 
-const FLOAT_TOLERANCE = 1e-9;
-const MS_PER_DAY = 86_400_000;
 const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 const BARCODE_REGEX = /^\d+$/;
 let alertHideTimer = null;
@@ -194,6 +194,13 @@ function validateTextField(rawValue, fieldLabel, minLen, maxLen) {
 }
 
 function validateRange(rawValue, fieldLabel, minVal, maxVal) {
+  if (
+    rawValue === null ||
+    rawValue === undefined ||
+    (typeof rawValue === "string" && !rawValue.trim())
+  ) {
+    return `${fieldLabel} is required.`;
+  }
   const num = Number(rawValue);
   if (!Number.isFinite(num)) {
     return `${fieldLabel} must be a finite number.`;
@@ -218,6 +225,13 @@ export function validateStoreForm({ name, location, width, height }) {
 /** Validate shelf form values against backend limits. */
 export function validateShelfForm({ shelfNumber, label, x, y, width, height, store }) {
   const limits = RUNTIME_CONFIG.shelf_limits;
+  if (
+    shelfNumber === null ||
+    shelfNumber === undefined ||
+    (typeof shelfNumber === "string" && !shelfNumber.trim())
+  ) {
+    return "Shelf number is required.";
+  }
   const parsedNum = Number(shelfNumber);
   if (!Number.isInteger(parsedNum)) {
     return "Shelf number must be a whole integer.";
