@@ -43,7 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application = FastAPI(
         title=resolved_settings.app_name,
         version=APP_VERSION,
-        debug=resolved_settings.app_debug,
+        debug=False,
         lifespan=lifespan,
     )
 

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import sys
 
 from app.constants import ERR_MISSING_SEED_PASSWORD
-from app.exceptions import ValidationError
+from app.exceptions import DomainError, ValidationError
 from app.logger import configure_logging, get_logger
 from app.services.auth_service import AuthService, SeedAccountSpec
 from app.settings import Settings, get_settings
@@ -44,7 +45,7 @@ def main() -> int:
     logger = get_logger(__name__)
     try:
         asyncio.run(run_seed(settings))
-    except Exception as err:
+    except (DomainError, sqlite3.Error, OSError) as err:
         logger.error("Manager seed failed: %s", err)
         return 1
     return 0

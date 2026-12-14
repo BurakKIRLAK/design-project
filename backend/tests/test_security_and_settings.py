@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -65,23 +66,24 @@ class TestSecurityAndSettings(unittest.TestCase):
         with self.assertRaises(AuthenticationError):
             decode_access_token("invalid.token.value", settings)
 
-        expired_settings = Settings(
-            **{**settings.__dict__, "jwt_expire_minutes": -1},  # type: ignore[arg-type]
-        )
+        expired_settings = replace(settings, jwt_expire_minutes=-1)
         expired_token = create_access_token(claims, expired_settings)
         with self.assertRaises(AuthenticationError):
             decode_access_token(expired_token, settings)
 
     def test_settings_production_secret_validation(self) -> None:
-        with patch.dict(
-            os.environ,
-            {
-                "APP_ENV": "production",
-                "JWT_SECRET": "GENERATE_SECRET",
-                "CORS_ALLOWED_ORIGINS": "https://app.example.com, https://admin.example.com",
-            },
-            clear=True,
-        ), self.assertRaises(ValidationError):
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "APP_ENV": "production",
+                    "JWT_SECRET": "GENERATE_SECRET",
+                    "CORS_ALLOWED_ORIGINS": "https://app.example.com, https://admin.example.com",
+                },
+                clear=True,
+            ),
+            self.assertRaises(ValidationError),
+        ):
             load_settings()
 
         with patch.dict(

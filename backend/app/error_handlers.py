@@ -48,7 +48,7 @@ def _error_response(
 
 
 async def _handle_validation_error(_: Request, exc: ValidationError) -> JSONResponse:
-    return _error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, ERR_CODE_VALIDATION, str(exc))
+    return _error_response(status.HTTP_422_UNPROCESSABLE_CONTENT, ERR_CODE_VALIDATION, str(exc))
 
 
 async def _handle_boundary_error(_: Request, exc: BoundaryError) -> JSONResponse:
@@ -82,7 +82,7 @@ async def _handle_request_validation(_: Request, exc: RequestValidationError) ->
         for err in exc.errors()
     ]
     return _error_response(
-        status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
         ERR_CODE_VALIDATION,
         ERR_VALIDATION_FAILED,
         details=details,

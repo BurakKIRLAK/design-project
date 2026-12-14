@@ -34,9 +34,11 @@ class UserRepository:
     async def get_by_username(self, username: str) -> User | None:
         """Find user by exact username."""
         query = "SELECT user_id, username, hashed_password, role FROM users WHERE username = ?"
-        async with self._db.connection() as conn:
-            async with conn.execute(query, (username,)) as cursor:
-                row = await cursor.fetchone()
+        async with (
+            self._db.connection() as conn,
+            conn.execute(query, (username,)) as cursor,
+        ):
+            row = await cursor.fetchone()
         return None if row is None else _row_to_user(row)
 
     async def get_by_id(self, user_id: str) -> User | None:
