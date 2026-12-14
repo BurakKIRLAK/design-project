@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import NoReturn
 
 import aiosqlite
 
@@ -45,6 +46,14 @@ class StoreProductRef:
 
 def _escape_like(term: str) -> str:
     return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _raise_product_integrity_error(err: sqlite3.IntegrityError, product: Product) -> NoReturn:
+    if "barcode" in str(err).lower():
+        raise DuplicateBarcodeError(ERR_DUPLICATE_BARCODE.format(barcode=product.barcode)) from err
+    raise ItemNotFoundError(
+        ERR_ITEM_NOT_FOUND.format(item="Shelf", identifier=product.shelf_number)
+    ) from err
 
 
 class StoreRepository:
@@ -257,13 +266,7 @@ class StoreRepository:
                     ),
                 )
         except sqlite3.IntegrityError as err:
-            if "barcode" in str(err).lower():
-                raise DuplicateBarcodeError(
-                    ERR_DUPLICATE_BARCODE.format(barcode=product.barcode)
-                ) from err
-            raise ItemNotFoundError(
-                ERR_ITEM_NOT_FOUND.format(item="Shelf", identifier=product.shelf_number)
-            ) from err
+            _raise_product_integrity_error(err, product)
         return product
 
     async def update_product(self, ref: StoreProductRef) -> Product:
@@ -286,13 +289,7 @@ class StoreRepository:
                     ),
                 )
         except sqlite3.IntegrityError as err:
-            if "barcode" in str(err).lower():
-                raise DuplicateBarcodeError(
-                    ERR_DUPLICATE_BARCODE.format(barcode=product.barcode)
-                ) from err
-            raise ItemNotFoundError(
-                ERR_ITEM_NOT_FOUND.format(item="Shelf", identifier=product.shelf_number)
-            ) from err
+            _raise_product_integrity_error(err, product)
         if cursor.rowcount == 0:
             raise ItemNotFoundError(
                 ERR_ITEM_NOT_FOUND.format(item="Product", identifier=product.product_id)

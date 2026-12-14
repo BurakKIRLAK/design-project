@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from app.constants import ERR_INVALID_MIGRATION_NAME, ERR_MIGRATION_CHECKSUM
+from app.constants import ERR_INVALID_MIGRATION_NAME, ERR_MIGRATION_CHECKSUM, SQLITE_MEMORY_PATH
 from app.exceptions import DomainError, ValidationError
 from app.logger import configure_logging, get_logger
 from app.settings import Settings, get_settings
@@ -215,12 +215,17 @@ def create_migration_template(
     return file_path
 
 
-async def _run_up(settings: Settings) -> list[str]:
+def _open_cli_db(settings: Settings) -> DatabaseManager:
     from app.storage.database import DatabaseManager
 
     db = DatabaseManager(settings.sqlite_db_path)
-    if db.db_path != ":memory:":
+    if db.db_path != SQLITE_MEMORY_PATH:
         Path(db.db_path).parent.mkdir(parents=True, exist_ok=True)
+    return db
+
+
+async def _run_up(settings: Settings) -> list[str]:
+    db = _open_cli_db(settings)
     try:
         return await apply_migrations(db)
     finally:
@@ -228,12 +233,8 @@ async def _run_up(settings: Settings) -> list[str]:
 
 
 async def _run_status(settings: Settings) -> tuple[dict[int, tuple[str, str]], list[MigrationFile]]:
-    from app.storage.database import DatabaseManager
-
     preload_queries()
-    db = DatabaseManager(settings.sqlite_db_path)
-    if db.db_path != ":memory:":
-        Path(db.db_path).parent.mkdir(parents=True, exist_ok=True)
+    db = _open_cli_db(settings)
     try:
         applied = await get_applied_migrations(db)
         available = load_migration_files()

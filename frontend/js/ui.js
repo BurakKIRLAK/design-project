@@ -44,13 +44,16 @@ import {
   applyServerConfig,
 } from "./constants.js";
 import {
+  clamp,
   findNearestFreeShelfRect,
   formatDate,
   formatDurationShort,
   formatPosCoord,
+  getProductCoords,
   getProductExpiryInfo,
   getProductSlotLabel,
   hideAlert,
+  isFrontRow,
   setLoading,
   showAlert,
   snapToGrid,
@@ -232,6 +235,50 @@ function renderDragHud(preview) {
   chip.hidden = false;
 }
 
+function getDemoRemainingSeconds() {
+  if (!state.demoStatus) {
+    return 0;
+  }
+  if (state.demoExpiresAtMs === null) {
+    return state.demoStatus.expires_in_seconds;
+  }
+  return Math.max(0, Math.floor((state.demoExpiresAtMs - Date.now()) / TIME_UNITS.MS_PER_SECOND));
+}
+
+function applyDemoStatusFromPayload(payload) {
+  if (payload && payload.demo_status) {
+    updateDemoStatus(payload.demo_status);
+  }
+}
+
+function applyShelfResponse(shelf, updated) {
+  Object.assign(shelf, {
+    label: updated.label,
+    x: updated.x,
+    y: updated.y,
+    width: updated.width,
+    height: updated.height,
+    shape: updated.shape,
+    rotation: updated.rotation,
+  });
+  applyDemoStatusFromPayload(updated);
+}
+
+function showDemoExpiredPrompt() {
+  showDemoLimitModal({
+    title: "Demo Session Expired",
+    message: "Your temporary demo session expired. Start a new demo or sign in as a manager.",
+  });
+}
+
+function showDemoEditLimitPrompt() {
+  const maxEdits = state.demoStatus?.max_edits || RUNTIME_CONFIG.demo_limits.max_edits;
+  showDemoLimitModal({
+    title: "Demo Edit Limit Reached",
+    message: `You reached the ${maxEdits}-edit demo limit. Restart the demo or sign in to continue.`,
+  });
+}
+
 function updateDemoStatus(demoStatus) {
   if (!demoStatus) {
     return;
@@ -262,10 +309,7 @@ function renderTopBarStatus() {
     return;
   }
 
-  const remainingSeconds =
-    state.demoExpiresAtMs === null
-      ? state.demoStatus.expires_in_seconds
-      : Math.max(0, Math.floor((state.demoExpiresAtMs - Date.now()) / TIME_UNITS.MS_PER_SECOND));
+  const remainingSeconds = getDemoRemainingSeconds();
   const { remaining_edits: left, max_edits: max } = state.demoStatus;
 
   demoBadge.textContent = `Demo: ${left}/${max} edits left · ${formatDurationShort(remainingSeconds)}`;
@@ -405,10 +449,10 @@ function computeBoardPosition(clientX, clientY) {
   const rawY = (clientY - rect.top) / Math.max(1, rect.height);
   return {
     posX: formatPosCoord(
-      Math.min(PRODUCT_POS_LIMITS.PIN_CLAMP_MAX, Math.max(PRODUCT_POS_LIMITS.PIN_CLAMP_MIN, rawX))
+      clamp(rawX, PRODUCT_POS_LIMITS.PIN_CLAMP_MIN, PRODUCT_POS_LIMITS.PIN_CLAMP_MAX)
     ),
     posY: formatPosCoord(
-      Math.min(PRODUCT_POS_LIMITS.PIN_CLAMP_MAX, Math.max(PRODUCT_POS_LIMITS.PIN_CLAMP_MIN, rawY))
+      clamp(rawY, PRODUCT_POS_LIMITS.PIN_CLAMP_MIN, PRODUCT_POS_LIMITS.PIN_CLAMP_MAX)
     ),
   };
 }
@@ -433,8 +477,7 @@ function renderShelfMinimap(shelf) {
   }
 
   products.forEach((product, idx) => {
-    const posX = formatPosCoord(product.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
-    const posY = formatPosCoord(product.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+    const { posX, posY } = getProductCoords(product);
     const expiryInfo = getProductExpiryInfo(product.expiration_date);
     const pin = document.createElement("button");
     pin.type = "button";
@@ -455,8 +498,7 @@ function renderShelfMinimap(shelf) {
 
   const selected = products.find((item) => item.product_id === state.selectedProductId);
   if (selected) {
-    const sx = formatPosCoord(selected.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
-    const sy = formatPosCoord(selected.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+    const { posX: sx, posY: sy } = getProductCoords(selected);
     statusEl.textContent = `Selected: ${selected.name} · ${getProductSlotLabel(sx, sy)} (${sx}, ${sy})`;
   }
 }
@@ -465,8 +507,7 @@ function bindPinPointerDrag(pin, shelf, product) {
   let startClientX = 0;
   let startClientY = 0;
   let hasMoved = false;
-  let latestX = formatPosCoord(product.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
-  let latestY = formatPosCoord(product.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+  let { posX: latestX, posY: latestY } = getProductCoords(product);
   const origX = latestX;
   const origY = latestY;
 
@@ -533,9 +574,7 @@ async function commitProductPosition(shelf, product, nextX, nextY, prevX, prevY)
         pos_x: nextX,
         pos_y: nextY,
       });
-      if (updated.demo_status) {
-        updateDemoStatus(updated.demo_status);
-      }
+      applyDemoStatusFromPayload(updated);
       replaceProductInStore(store, updated);
       syncStoreDataToCanvas();
       triggerHaptic();
@@ -568,18 +607,15 @@ function renderShelfProducts(shelf) {
   renderShelfMinimap(shelf);
   renderFilterPills();
 
-  const frontCount = allProducts.filter(
-    (item) => (item.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y) >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD
-  ).length;
+  const frontCount = allProducts.filter((item) => isFrontRow(item.pos_y)).length;
   const backCount = allProducts.length - frontCount;
 
   const filtered = allProducts.filter((item) => {
-    const posY = item.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y;
     if (state.productRowFilter === PRODUCT_ROW_FILTERS.FRONT) {
-      return posY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD;
+      return isFrontRow(item.pos_y);
     }
     if (state.productRowFilter === PRODUCT_ROW_FILTERS.BACK) {
-      return posY < PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD;
+      return !isFrontRow(item.pos_y);
     }
     return true;
   });
@@ -591,9 +627,8 @@ function renderShelfProducts(shelf) {
 
   for (const product of filtered) {
     const expiryInfo = getProductExpiryInfo(product.expiration_date);
-    const posX = formatPosCoord(product.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
-    const posY = formatPosCoord(product.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
-    const isFront = posY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD;
+    const { posX, posY } = getProductCoords(product);
+    const front = isFrontRow(posY);
 
     const card = document.createElement("li");
     card.className = "product-card";
@@ -633,10 +668,10 @@ function renderShelfProducts(shelf) {
     const flipBtn = document.createElement("button");
     flipBtn.type = "button";
     flipBtn.className = "btn btn-secondary";
-    flipBtn.textContent = isFront ? "To Back" : "To Front";
+    flipBtn.textContent = front ? "To Back" : "To Front";
     flipBtn.disabled = state.isActionLocked;
     flipBtn.addEventListener("click", () => {
-      const targetY = isFront
+      const targetY = front
         ? PRODUCT_POS_LIMITS.BACK_DEFAULT_Y
         : PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y;
       commitProductPosition(shelf, product, posX, targetY, posX, posY);
@@ -914,9 +949,7 @@ async function withActionLock(task) {
 async function loadStoresAndRender() {
   const payload = await listStores();
   state.stores = payload.stores || [];
-  if (payload.demo_status) {
-    updateDemoStatus(payload.demo_status);
-  }
+  applyDemoStatusFromPayload(payload);
   const savedId = getSavedStoreId();
   const hasSaved = state.stores.some((store) => store.supermarket_id === savedId);
   const nextId = hasSaved
@@ -1030,10 +1063,8 @@ function setModalProductPosition(posX, posY) {
   document.querySelectorAll(".pos-slot-btn").forEach((btn) => {
     const bx = Number(btn.getAttribute("data-pos-x"));
     const by = Number(btn.getAttribute("data-pos-y"));
-    const sameRow =
-      (by >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD) ===
-      (safeY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD);
-    const closeX = Math.abs(bx - safeX) < 0.16;
+    const sameRow = isFrontRow(by) === isFrontRow(safeY);
+    const closeX = Math.abs(bx - safeX) < PRODUCT_POS_LIMITS.SLOT_MATCH_TOLERANCE;
     btn.classList.toggle("is-active", sameRow && closeX);
   });
 }
@@ -1101,9 +1132,7 @@ async function handleProductSubmit(evt) {
     try {
       if (state.editingProductId) {
         const updated = await updateProduct(store.supermarket_id, state.editingProductId, payload);
-        if (updated.demo_status) {
-          updateDemoStatus(updated.demo_status);
-        }
+        applyDemoStatusFromPayload(updated);
         replaceProductInStore(store, updated);
         state.selectedShelfNumber = updated.shelf_number;
         state.selectedProductId = updated.product_id;
@@ -1113,9 +1142,7 @@ async function handleProductSubmit(evt) {
         showAlert(`Updated '${updated.name}'.`, ALERT_TYPES.SUCCESS);
       } else {
         const created = await addProduct(store.supermarket_id, payload);
-        if (created.demo_status) {
-          updateDemoStatus(created.demo_status);
-        }
+        applyDemoStatusFromPayload(created);
         addProductToLocalStore(store, created);
         state.selectedShelfNumber = created.shelf_number;
         state.selectedProductId = created.product_id;
@@ -1140,21 +1167,19 @@ async function handleSwapFrontBack() {
   const products = shelf.products;
   const selected = products.find((item) => item.product_id === state.selectedProductId);
   if (selected) {
-    const curX = formatPosCoord(selected.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
-    const curY = formatPosCoord(selected.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
-    const nextY =
-      curY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD
-        ? PRODUCT_POS_LIMITS.BACK_DEFAULT_Y
-        : PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y;
+    const { posX: curX, posY: curY } = getProductCoords(selected);
+    const nextY = isFrontRow(curY)
+      ? PRODUCT_POS_LIMITS.BACK_DEFAULT_Y
+      : PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y;
     await commitProductPosition(shelf, selected, curX, nextY, curX, curY);
     return;
   }
 
   const backItems = products
-    .filter((p) => (p.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y) < PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD)
+    .filter((p) => !isFrontRow(p.pos_y))
     .sort((a, b) => a.expiration_date.localeCompare(b.expiration_date));
   const frontItems = products
-    .filter((p) => (p.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y) >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD)
+    .filter((p) => isFrontRow(p.pos_y))
     .sort((a, b) => b.expiration_date.localeCompare(a.expiration_date));
 
   if (backItems.length > 0 && frontItems.length > 0) {
@@ -1170,9 +1195,7 @@ async function handleSwapFrontBack() {
         const resB = await updateProduct(store.supermarket_id, newestFront.product_id, {
           pos_y: backY,
         });
-        if (resB.demo_status || resA.demo_status) {
-          updateDemoStatus(resB.demo_status || resA.demo_status);
-        }
+        applyDemoStatusFromPayload(resB.demo_status ? resB : resA);
         replaceProductInStore(store, resA);
         replaceProductInStore(store, resB);
         syncStoreDataToCanvas();
@@ -1189,12 +1212,10 @@ async function handleSwapFrontBack() {
   }
 
   const fallback = backItems[0] || frontItems[0];
-  const fy = formatPosCoord(fallback.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
-  const fx = formatPosCoord(fallback.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
-  const targetY =
-    fy >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD
-      ? PRODUCT_POS_LIMITS.BACK_DEFAULT_Y
-      : PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y;
+  const { posX: fx, posY: fy } = getProductCoords(fallback);
+  const targetY = isFrontRow(fy)
+    ? PRODUCT_POS_LIMITS.BACK_DEFAULT_Y
+    : PRODUCT_POS_LIMITS.FRONT_DEFAULT_Y;
   await commitProductPosition(shelf, fallback, fx, targetY, fx, fy);
 }
 
@@ -1230,9 +1251,7 @@ function requestDeleteProduct(product) {
       await withActionLock(async () => {
         try {
           const result = await deleteProduct(store.supermarket_id, product.product_id);
-          if (result && result.demo_status) {
-            updateDemoStatus(result.demo_status);
-          }
+          applyDemoStatusFromPayload(result);
           removeProductFromLocalStore(store, product.product_id);
           if (state.selectedProductId === product.product_id) {
             state.selectedProductId = null;
@@ -1357,9 +1376,7 @@ function handleSearchInput(rawQuery) {
       if (controller.signal.aborted) {
         return;
       }
-      if (response.demo_status) {
-        updateDemoStatus(response.demo_status);
-      }
+      applyDemoStatusFromPayload(response);
       const matchedProducts = response.products || [];
       const shelfNumbers = matchedProducts.map((item) => item.shelf_number);
       if (mapCanvas) {
@@ -1415,18 +1432,7 @@ async function handleShelfCommitRect(shelfNumber, nextRect, prevRect) {
 
   try {
     const updated = await updateShelf(store.supermarket_id, shelfNumber, { rect: nextRect });
-    Object.assign(shelf, {
-      label: updated.label,
-      x: updated.x,
-      y: updated.y,
-      width: updated.width,
-      height: updated.height,
-      shape: updated.shape,
-      rotation: updated.rotation,
-    });
-    if (updated.demo_status) {
-      updateDemoStatus(updated.demo_status);
-    }
+    applyShelfResponse(shelf, updated);
     recordLayoutUndo(store.supermarket_id, shelfNumber, prevSnapshot);
     triggerHaptic();
     showAlert(`Saved Shelf #${shelfNumber}.`, ALERT_TYPES.SUCCESS);
@@ -1476,9 +1482,7 @@ async function handleCreateStoreSubmit(evt) {
         location: location.trim(),
         size: { width, height },
       });
-      if (created.demo_status) {
-        updateDemoStatus(created.demo_status);
-      }
+      applyDemoStatusFromPayload(created);
       state.stores.push(created);
       closeModal("modal-new-store");
       getEl("form-new-store").reset();
@@ -1528,9 +1532,7 @@ async function handleAddShelfSubmit(evt) {
         shape,
         rotation,
       });
-      if (created.demo_status) {
-        updateDemoStatus(created.demo_status);
-      }
+      applyDemoStatusFromPayload(created);
       store.shelves = [...(store.shelves || []), created];
       state.selectedShelfNumber = created.shelf_number;
       state.activeDrawerTab = DRAWER_TABS.LAYOUT;
@@ -1590,18 +1592,7 @@ async function handleSaveInspectorSubmit(evt) {
         shape,
         rotation,
       });
-      Object.assign(shelf, {
-        label: updated.label,
-        x: updated.x,
-        y: updated.y,
-        width: updated.width,
-        height: updated.height,
-        shape: updated.shape,
-        rotation: updated.rotation,
-      });
-      if (updated.demo_status) {
-        updateDemoStatus(updated.demo_status);
-      }
+      applyShelfResponse(shelf, updated);
       recordLayoutUndo(store.supermarket_id, shelf.shelf_number, prevSnapshot);
       syncStoreDataToCanvas();
       triggerHaptic();
@@ -1631,12 +1622,7 @@ async function handleRotateShelfClick() {
       const updated = await updateShelf(store.supermarket_id, shelf.shelf_number, {
         rotation: nextRotation,
       });
-      Object.assign(shelf, {
-        rotation: updated.rotation,
-      });
-      if (updated.demo_status) {
-        updateDemoStatus(updated.demo_status);
-      }
+      applyShelfResponse(shelf, updated);
       recordLayoutUndo(store.supermarket_id, shelf.shelf_number, prevSnapshot);
       syncStoreDataToCanvas();
       triggerHaptic();
@@ -1684,9 +1670,7 @@ async function handleDuplicateShelfClick() {
         shape: shelf.shape || SHELF_SHAPES.RECTANGLE,
         rotation: shelf.rotation ?? 0,
       });
-      if (created.demo_status) {
-        updateDemoStatus(created.demo_status);
-      }
+      applyDemoStatusFromPayload(created);
       store.shelves = [...(store.shelves || []), created];
       state.selectedShelfNumber = created.shelf_number;
       syncStoreDataToCanvas();
@@ -1719,18 +1703,7 @@ async function handleUndoLayout() {
         shape: prev.shape,
         rotation: prev.rotation,
       });
-      Object.assign(shelf, {
-        label: updated.label,
-        x: updated.x,
-        y: updated.y,
-        width: updated.width,
-        height: updated.height,
-        shape: updated.shape,
-        rotation: updated.rotation,
-      });
-      if (updated.demo_status) {
-        updateDemoStatus(updated.demo_status);
-      }
+      applyShelfResponse(shelf, updated);
       state.lastLayoutUndo = null;
       syncStoreDataToCanvas();
       triggerHaptic();
@@ -1814,9 +1787,7 @@ function handleNudgeKey(evt) {
           height: shelf.height,
         },
       });
-      if (updated.demo_status) {
-        updateDemoStatus(updated.demo_status);
-      }
+      applyDemoStatusFromPayload(updated);
       recordLayoutUndo(targetStoreId, targetShelfNumber, origin);
       triggerHaptic();
     } catch (saveErr) {
@@ -1828,13 +1799,20 @@ function handleNudgeKey(evt) {
   return true;
 }
 
+function promptForceDeleteShelf(store, shelfNumber) {
+  openConfirmModal({
+    title: `Delete Non-Empty Shelf #${shelfNumber}?`,
+    message:
+      "Remove products before deleting this shelf, or confirm to delete the shelf and all its products.",
+    onConfirm: () => executeShelfDelete(store, shelfNumber, true),
+  });
+}
+
 async function executeShelfDelete(store, shelfNumber, force) {
   await withActionLock(async () => {
     try {
       const result = await deleteShelf(store.supermarket_id, shelfNumber, force);
-      if (result && result.demo_status) {
-        updateDemoStatus(result.demo_status);
-      }
+      applyDemoStatusFromPayload(result);
       store.shelves = (store.shelves || []).filter((item) => item.shelf_number !== shelfNumber);
       state.selectedShelfNumber = null;
       state.selectedProductId = null;
@@ -1844,12 +1822,7 @@ async function executeShelfDelete(store, shelfNumber, force) {
       showAlert(`Deleted Shelf #${shelfNumber}.`, ALERT_TYPES.SUCCESS);
     } catch (err) {
       if (!force && err.status === HTTP_STATUS.CONFLICT && err.code === ERROR_CODES.CONFLICT) {
-        openConfirmModal({
-          title: `Delete Non-Empty Shelf #${shelfNumber}?`,
-          message:
-            "Remove products before deleting this shelf, or confirm to delete the shelf and all its products.",
-          onConfirm: () => executeShelfDelete(store, shelfNumber, true),
-        });
+        promptForceDeleteShelf(store, shelfNumber);
         return;
       }
       showAlert(err.message || "Could not delete shelf.", ALERT_TYPES.ERROR);
@@ -1868,12 +1841,7 @@ function handleDeleteShelfClick() {
     return;
   }
   if ((shelf.products || []).length > 0) {
-    openConfirmModal({
-      title: `Delete Non-Empty Shelf #${shelf.shelf_number}?`,
-      message:
-        "Remove products before deleting this shelf, or confirm to delete the shelf and all its products.",
-      onConfirm: () => executeShelfDelete(store, shelf.shelf_number, true),
-    });
+    promptForceDeleteShelf(store, shelf.shelf_number);
     return;
   }
   openConfirmModal({
@@ -2009,23 +1977,12 @@ function bindTopBarEvents() {
     if (!state.demoStatus) {
       return;
     }
-    const maxEdits = state.demoStatus.max_edits || RUNTIME_CONFIG.demo_limits.max_edits;
-    const remainingSeconds =
-      state.demoExpiresAtMs === null
-        ? state.demoStatus.expires_in_seconds
-        : Math.max(0, Math.floor((state.demoExpiresAtMs - Date.now()) / TIME_UNITS.MS_PER_SECOND));
-    if (remainingSeconds <= 0) {
-      showDemoLimitModal({
-        title: "Demo Session Expired",
-        message: "Your temporary demo session expired. Start a new demo or sign in as a manager.",
-      });
+    if (getDemoRemainingSeconds() <= 0) {
+      showDemoExpiredPrompt();
       return;
     }
     if (state.demoStatus.remaining_edits <= 0) {
-      showDemoLimitModal({
-        title: "Demo Edit Limit Reached",
-        message: `You have used all ${maxEdits} demo edits. Restart the demo or sign in as a manager.`,
-      });
+      showDemoEditLimitPrompt();
       return;
     }
     showAlert(
@@ -2081,8 +2038,7 @@ function bindSearchAndFloorEvents() {
     const targetProduct =
       shelf.products.find((item) => item.product_id === state.selectedProductId) || shelf.products[0];
     const next = computeBoardPosition(evt.clientX, evt.clientY);
-    const prevX = formatPosCoord(targetProduct.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X);
-    const prevY = formatPosCoord(targetProduct.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y);
+    const { posX: prevX, posY: prevY } = getProductCoords(targetProduct);
     commitProductPosition(shelf, targetProduct, next.posX, next.posY, prevX, prevY);
   });
 
@@ -2245,10 +2201,7 @@ async function bootApp() {
   setApiLifecycleHandlers({
     onDemoExpired: () => {
       closeAllModals();
-      showDemoLimitModal({
-        title: "Demo Session Expired",
-        message: "Your temporary demo session expired. Start a new demo or sign in as a manager.",
-      });
+      showDemoExpiredPrompt();
     },
     onDemoLimitReached: () => {
       closeAllModals();
@@ -2256,11 +2209,7 @@ async function bootApp() {
         state.demoStatus.remaining_edits = 0;
         renderTopBarStatus();
       }
-      const maxEdits = state.demoStatus?.max_edits || RUNTIME_CONFIG.demo_limits.max_edits;
-      showDemoLimitModal({
-        title: "Demo Edit Limit Reached",
-        message: `You reached the ${maxEdits}-edit demo limit. Restart the demo or sign in to continue.`,
-      });
+      showDemoEditLimitPrompt();
     },
     onUnauthorized: async () => {
       closeAllModals();

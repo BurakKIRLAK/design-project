@@ -8,22 +8,15 @@ from app.constants import (
     DEFAULT_SHELF_ROTATION,
     DEFAULT_SHELF_SHAPE,
     ERR_DUPLICATE_BARCODE,
-    ERR_INVALID_SHELF_ROTATION,
-    ERR_INVALID_SHELF_SHAPE,
     ERR_INVALID_TYPE,
     ERR_ITEM_NOT_FOUND,
     ERR_SHELF_MISMATCH,
-    MAX_ID_LENGTH,
     MAX_LABEL_LENGTH,
     MAX_SHELF_HEIGHT_M,
-    MAX_SHELF_NUMBER,
     MAX_SHELF_WIDTH_M,
     MIN_SHELF_HEIGHT_M,
-    MIN_SHELF_NUMBER,
     MIN_SHELF_WIDTH_M,
     MIN_TEXT_LENGTH,
-    VALID_SHELF_ROTATIONS,
-    VALID_SHELF_SHAPES,
 )
 from app.exceptions import DuplicateBarcodeError, ItemNotFoundError, ValidationError
 from app.models.geometry import Dimensions, FloorRect
@@ -31,8 +24,10 @@ from app.models.product import Product
 from app.utils import (
     NumericBounds,
     TextLimits,
-    validate_int_in_range,
     validate_number_in_range,
+    validate_shelf_number,
+    validate_shelf_rotation,
+    validate_shelf_shape,
     validate_text,
 )
 
@@ -56,15 +51,11 @@ class Shelf:
         if not isinstance(spec, ShelfSpec):
             raise ValidationError(ERR_INVALID_TYPE.format(field="spec", expected="ShelfSpec"))
 
-        self._shelf_number = validate_int_in_range(
-            spec.shelf_number,
-            "shelf_number",
-            NumericBounds(MIN_SHELF_NUMBER, MAX_SHELF_NUMBER),
-        )
+        self._shelf_number = validate_shelf_number(spec.shelf_number)
         self._label = self._validate_label(spec.label)
         self._rect = self._validate_rect(spec.rect)
-        self._shape = self._validate_shape(spec.shape)
-        self._rotation = self._validate_rotation(spec.rotation)
+        self._shape = validate_shelf_shape(spec.shape)
+        self._rotation = validate_shelf_rotation(spec.rotation)
         self._products: list[Product] = []
 
     @property
@@ -120,7 +111,7 @@ class Shelf:
     @shape.setter
     def shape(self, value: str) -> None:
         """Update validated shelf shape."""
-        self._shape = self._validate_shape(value)
+        self._shape = validate_shelf_shape(value)
 
     @property
     def rotation(self) -> int:
@@ -130,7 +121,7 @@ class Shelf:
     @rotation.setter
     def rotation(self, value: int) -> None:
         """Update validated shelf rotation."""
-        self._rotation = self._validate_rotation(value)
+        self._rotation = validate_shelf_rotation(value)
 
     @property
     def products(self) -> tuple[Product, ...]:
@@ -200,17 +191,4 @@ class Shelf:
             "shelf.height",
             NumericBounds(MIN_SHELF_HEIGHT_M, MAX_SHELF_HEIGHT_M),
         )
-        return value
-
-    def _validate_shape(self, value: object) -> str:
-        cleaned = validate_text(value, "shape", TextLimits(MIN_TEXT_LENGTH, MAX_ID_LENGTH))
-        if cleaned not in VALID_SHELF_SHAPES:
-            raise ValidationError(ERR_INVALID_SHELF_SHAPE.format(value=cleaned))
-        return cleaned
-
-    def _validate_rotation(self, value: object) -> int:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ValidationError(ERR_INVALID_TYPE.format(field="rotation", expected="integer"))
-        if value not in VALID_SHELF_ROTATIONS:
-            raise ValidationError(ERR_INVALID_SHELF_ROTATION.format(value=value))
         return value

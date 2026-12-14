@@ -12,15 +12,11 @@ from app.constants import (
     DEFAULT_PRODUCT_POS_Y,
     DEFAULT_SHELF_ROTATION,
     DEFAULT_SHELF_SHAPE,
-    ERR_INVALID_SHELF_ROTATION,
-    ERR_INVALID_SHELF_SHAPE,
-    ERR_INVALID_TYPE,
     MAX_ID_LENGTH,
     MAX_LABEL_LENGTH,
     MAX_LOCATION_LENGTH,
     MAX_NAME_LENGTH,
     MAX_PASSWORD_BYTES,
-    MAX_PRODUCT_POS,
     MAX_SHELF_HEIGHT_M,
     MAX_SHELF_NUMBER,
     MAX_SHELF_WIDTH_M,
@@ -29,7 +25,6 @@ from app.constants import (
     MAX_USERNAME_LENGTH,
     MIN_COORDINATE_M,
     MIN_PASSWORD_LENGTH,
-    MIN_PRODUCT_POS,
     MIN_SHELF_HEIGHT_M,
     MIN_SHELF_NUMBER,
     MIN_SHELF_WIDTH_M,
@@ -38,48 +33,20 @@ from app.constants import (
     MIN_TEXT_LENGTH,
     MIN_USERNAME_LENGTH,
     TOKEN_TYPE_BEARER,
-    VALID_SHELF_ROTATIONS,
-    VALID_SHELF_SHAPES,
 )
-from app.exceptions import ValidationError
 from app.utils import (
-    NumericBounds,
     normalize_barcode,
     parse_iso_date,
-    validate_number_in_range,
+    validate_shelf_rotation,
+    validate_shelf_shape,
+    validate_unit_position,
 )
-
-
-def _validate_shelf_shape(raw_shape: object) -> str:
-    if not isinstance(raw_shape, str):
-        raise ValidationError(ERR_INVALID_TYPE.format(field="shape", expected="string"))
-    cleaned = raw_shape.strip()
-    if cleaned not in VALID_SHELF_SHAPES:
-        raise ValidationError(ERR_INVALID_SHELF_SHAPE.format(value=cleaned))
-    return cleaned
-
-
-def _validate_shelf_rotation(raw_rotation: object) -> int:
-    if isinstance(raw_rotation, bool) or not isinstance(raw_rotation, int):
-        raise ValidationError(ERR_INVALID_TYPE.format(field="rotation", expected="integer"))
-    if raw_rotation not in VALID_SHELF_ROTATIONS:
-        raise ValidationError(ERR_INVALID_SHELF_ROTATION.format(value=raw_rotation))
-    return raw_rotation
-
-
-def _validate_unit_coord(raw_value: object) -> float:
-    return validate_number_in_range(
-        raw_value,
-        "position",
-        NumericBounds(MIN_PRODUCT_POS, MAX_PRODUCT_POS),
-    )
-
 
 StrictIsoDate = Annotated[date, BeforeValidator(parse_iso_date)]
 NormalizedBarcode = Annotated[str, BeforeValidator(normalize_barcode)]
-ShelfShape = Annotated[str, BeforeValidator(_validate_shelf_shape)]
-ShelfRotation = Annotated[int, BeforeValidator(_validate_shelf_rotation)]
-UnitCoordinate = Annotated[float, BeforeValidator(_validate_unit_coord)]
+ShelfShape = Annotated[str, BeforeValidator(validate_shelf_shape)]
+ShelfRotation = Annotated[int, BeforeValidator(validate_shelf_rotation)]
+UnitCoordinate = Annotated[float, BeforeValidator(validate_unit_position)]
 
 
 class ErrorDetail(BaseModel):

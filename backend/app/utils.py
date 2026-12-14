@@ -13,6 +13,8 @@ from app.constants import (
     ERR_INVALID_BARCODE,
     ERR_INVALID_DATE,
     ERR_INVALID_GRID_STEP,
+    ERR_INVALID_SHELF_ROTATION,
+    ERR_INVALID_SHELF_SHAPE,
     ERR_INVALID_TYPE,
     ERR_NUMBER_RANGE,
     ERR_REQUIRED_TEXT,
@@ -20,7 +22,15 @@ from app.constants import (
     GRID_SNAP_STEP_M,
     ISO_DATE_PATTERN,
     MAX_BARCODE_LENGTH,
+    MAX_ID_LENGTH,
+    MAX_PRODUCT_POS,
+    MAX_SHELF_NUMBER,
     MIN_BARCODE_LENGTH,
+    MIN_PRODUCT_POS,
+    MIN_SHELF_NUMBER,
+    MIN_TEXT_LENGTH,
+    VALID_SHELF_ROTATIONS,
+    VALID_SHELF_SHAPES,
 )
 from app.exceptions import ValidationError
 
@@ -141,6 +151,41 @@ def normalize_barcode(raw_barcode: object) -> str:
     ):
         raise ValidationError(ERR_INVALID_BARCODE.format(value=cleaned))
     return cleaned
+
+
+def validate_shelf_number(value: object) -> int:
+    """Validate shelf number within bounds."""
+    return validate_int_in_range(
+        value,
+        "shelf_number",
+        NumericBounds(MIN_SHELF_NUMBER, MAX_SHELF_NUMBER),
+    )
+
+
+def validate_shelf_shape(value: object) -> str:
+    """Validate supported shelf geometry shape."""
+    cleaned = validate_text(value, "shape", TextLimits(MIN_TEXT_LENGTH, MAX_ID_LENGTH))
+    if cleaned not in VALID_SHELF_SHAPES:
+        raise ValidationError(ERR_INVALID_SHELF_SHAPE.format(value=cleaned))
+    return cleaned
+
+
+def validate_shelf_rotation(value: object) -> int:
+    """Validate allowed shelf rotation angle."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValidationError(ERR_INVALID_TYPE.format(field="rotation", expected="integer"))
+    if value not in VALID_SHELF_ROTATIONS:
+        raise ValidationError(ERR_INVALID_SHELF_ROTATION.format(value=value))
+    return value
+
+
+def validate_unit_position(value: object, field_name: str = "position") -> float:
+    """Validate normalized shelf position [0..1]."""
+    return validate_number_in_range(
+        value,
+        field_name,
+        NumericBounds(MIN_PRODUCT_POS, MAX_PRODUCT_POS),
+    )
 
 
 def snap_to_grid(value: float, step: float = GRID_SNAP_STEP_M) -> float:

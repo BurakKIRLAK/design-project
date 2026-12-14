@@ -10,11 +10,13 @@ import {
   THEME_MODES,
   getThemeColors,
 } from "./constants.js";
-import { getProductExpiryInfo, getShelfExpiryStatus, snapToGrid, validateShelfInStore } from "./helpers.js";
-
-function clamp(value, minVal, maxVal) {
-  return Math.min(maxVal, Math.max(minVal, value));
-}
+import {
+  clamp,
+  getProductExpiryInfo,
+  getShelfExpiryStatus,
+  snapToGrid,
+  validateShelfInStore,
+} from "./helpers.js";
 
 function getTouchDistance(touchA, touchB) {
   return Math.hypot(touchB.clientX - touchA.clientX, touchB.clientY - touchA.clientY);

@@ -12,22 +12,17 @@ from app.constants import (
     EXPIRY_WARNING_DAYS,
     MAX_ID_LENGTH,
     MAX_NAME_LENGTH,
-    MAX_PRODUCT_POS,
-    MAX_SHELF_NUMBER,
-    MIN_PRODUCT_POS,
-    MIN_SHELF_NUMBER,
     MIN_TEXT_LENGTH,
     PRODUCT_FRONT_ROW_THRESHOLD,
 )
 from app.exceptions import ValidationError
 from app.utils import (
-    NumericBounds,
     TextLimits,
     normalize_barcode,
     parse_iso_date,
-    validate_int_in_range,
-    validate_number_in_range,
+    validate_shelf_number,
     validate_text,
+    validate_unit_position,
 )
 
 
@@ -60,9 +55,9 @@ class Product:
         self._name = self._validate_name(spec.name)
         self._barcode = normalize_barcode(spec.barcode)
         self._expiration_date = parse_iso_date(spec.expiration_date)
-        self._shelf_number = self._validate_shelf_number(spec.shelf_number)
-        self._pos_x = self._validate_pos(spec.pos_x, "pos_x")
-        self._pos_y = self._validate_pos(spec.pos_y, "pos_y")
+        self._shelf_number = validate_shelf_number(spec.shelf_number)
+        self._pos_x = validate_unit_position(spec.pos_x, "pos_x")
+        self._pos_y = validate_unit_position(spec.pos_y, "pos_y")
 
     @property
     def product_id(self) -> str:
@@ -107,7 +102,7 @@ class Product:
     @shelf_number.setter
     def shelf_number(self, value: int) -> None:
         """Update assigned shelf number."""
-        self._shelf_number = self._validate_shelf_number(value)
+        self._shelf_number = validate_shelf_number(value)
 
     @property
     def pos_x(self) -> float:
@@ -117,7 +112,7 @@ class Product:
     @pos_x.setter
     def pos_x(self, value: float) -> None:
         """Update relative horizontal coordinate."""
-        self._pos_x = self._validate_pos(value, "pos_x")
+        self._pos_x = validate_unit_position(value, "pos_x")
 
     @property
     def pos_y(self) -> float:
@@ -127,7 +122,7 @@ class Product:
     @pos_y.setter
     def pos_y(self, value: float) -> None:
         """Update relative depth coordinate."""
-        self._pos_y = self._validate_pos(value, "pos_y")
+        self._pos_y = validate_unit_position(value, "pos_y")
 
     def is_front_row(self) -> bool:
         """Return True when placed at front."""
@@ -149,17 +144,3 @@ class Product:
 
     def _validate_name(self, value: str) -> str:
         return validate_text(value, "name", TextLimits(MIN_TEXT_LENGTH, MAX_NAME_LENGTH))
-
-    def _validate_shelf_number(self, value: int) -> int:
-        return validate_int_in_range(
-            value,
-            "shelf_number",
-            NumericBounds(MIN_SHELF_NUMBER, MAX_SHELF_NUMBER),
-        )
-
-    def _validate_pos(self, value: object, field_name: str) -> float:
-        return validate_number_in_range(
-            value,
-            field_name,
-            NumericBounds(MIN_PRODUCT_POS, MAX_PRODUCT_POS),
-        )

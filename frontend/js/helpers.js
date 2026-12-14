@@ -51,6 +51,11 @@ export function formatDurationShort(totalSeconds) {
   return `${minutes}m`;
 }
 
+/** Clamp numeric value within inclusive range. */
+export function clamp(value, minVal, maxVal) {
+  return Math.min(maxVal, Math.max(minVal, value));
+}
+
 /** Snap coordinate value to grid step. */
 export function snapToGrid(value, step = RUNTIME_CONFIG.grid_snap_step_m) {
   if (!(step > 0)) {
@@ -72,14 +77,27 @@ export function formatPosCoord(rawValue) {
   if (!Number.isFinite(num)) {
     return PRODUCT_POS_LIMITS.DEFAULT_X;
   }
-  const clamped = Math.min(PRODUCT_POS_LIMITS.MAX, Math.max(PRODUCT_POS_LIMITS.MIN, num));
+  const clamped = clamp(num, PRODUCT_POS_LIMITS.MIN, PRODUCT_POS_LIMITS.MAX);
   return Math.round(clamped * PRODUCT_POS_LIMITS.PRECISION_SCALE) / PRODUCT_POS_LIMITS.PRECISION_SCALE;
+}
+
+/** Return normalized relative coordinates for a product. */
+export function getProductCoords(product) {
+  return {
+    posX: formatPosCoord(product?.pos_x ?? PRODUCT_POS_LIMITS.DEFAULT_X),
+    posY: formatPosCoord(product?.pos_y ?? PRODUCT_POS_LIMITS.DEFAULT_Y),
+  };
+}
+
+/** Return true when pos_y is in front row. */
+export function isFrontRow(posY) {
+  const safeY = Number.isFinite(Number(posY)) ? Number(posY) : PRODUCT_POS_LIMITS.DEFAULT_Y;
+  return safeY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD;
 }
 
 /** Return Front or Back label for pos_y. */
 export function getProductRowLabel(posY) {
-  const safeY = Number.isFinite(Number(posY)) ? Number(posY) : PRODUCT_POS_LIMITS.DEFAULT_Y;
-  return safeY >= PRODUCT_POS_LIMITS.FRONT_ROW_THRESHOLD ? "Front" : "Back";
+  return isFrontRow(posY) ? "Front" : "Back";
 }
 
 /** Return human-readable shelf slot label. */
