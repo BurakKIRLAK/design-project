@@ -66,3 +66,20 @@ include $(RETA_BASE)
 # ===========================================================================
 
 TEST_CMD ?= $(if $(wildcard tests/run.sh),bash tests/run.sh,pytest)
+VENV_DIR ?= .venv
+PYTHON ?= python3
+VENV_PIP := $(if $(filter Windows_NT,$(OS)),$(VENV_DIR)/Scripts/pip,$(VENV_DIR)/bin/pip)
+
+# === Setup ===
+
+# Next 1: make check  Run linters and unit tests
+setup:  ## Create .venv and install dev dependencies
+	@if [ ! -x "$(VENV_PIP)" ]; then \
+		echo "Creating virtual environment in $(VENV_DIR)..."; \
+		$(PYTHON) -m venv $(VENV_DIR); \
+	fi
+	@echo "Installing dependencies into $(VENV_DIR)..."
+	@$(VENV_PIP) install --upgrade pip
+	@$(VENV_PIP) install -r backend/requirements-dev.txt
+	@echo "Setup complete. Activate with: source $(VENV_DIR)/bin/activate"
+	@$(NEXT)

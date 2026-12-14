@@ -7,15 +7,15 @@ from app.models.supermarket import Supermarket, SupermarketSpec
 from app.models.user import User, UserSpec
 
 __all__ = [
-	"Dimensions",
-	"FloorRect",
-	"Position",
-	"Product",
-	"ProductSpec",
-	"Shelf",
-	"ShelfSpec",
-	"Supermarket",
-	"SupermarketSpec",
-	"User",
-	"UserSpec",
+    "Dimensions",
+    "FloorRect",
+    "Position",
+    "Product",
+    "ProductSpec",
+    "Shelf",
+    "ShelfSpec",
+    "Supermarket",
+    "SupermarketSpec",
+    "User",
+    "UserSpec",
 ]

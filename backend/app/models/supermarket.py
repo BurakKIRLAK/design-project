@@ -5,32 +5,32 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.constants import (
-	ALLOW_SHELF_OVERLAP,
-	ERR_DUPLICATE_BARCODE,
-	ERR_DUPLICATE_SHELF,
-	ERR_INVALID_TYPE,
-	ERR_ITEM_NOT_FOUND,
-	ERR_SHELF_NOT_EMPTY,
-	ERR_SHELF_OUT_OF_BOUNDS,
-	ERR_SHELF_OVERLAP,
-	ERR_STORE_TOO_SMALL,
-	MAX_ID_LENGTH,
-	MAX_LOCATION_LENGTH,
-	MAX_NAME_LENGTH,
-	MAX_STORE_HEIGHT_M,
-	MAX_STORE_WIDTH_M,
-	MIN_STORE_HEIGHT_M,
-	MIN_STORE_WIDTH_M,
-	MIN_TEXT_LENGTH,
+    ALLOW_SHELF_OVERLAP,
+    ERR_DUPLICATE_BARCODE,
+    ERR_DUPLICATE_SHELF,
+    ERR_INVALID_TYPE,
+    ERR_ITEM_NOT_FOUND,
+    ERR_SHELF_NOT_EMPTY,
+    ERR_SHELF_OUT_OF_BOUNDS,
+    ERR_SHELF_OVERLAP,
+    ERR_STORE_TOO_SMALL,
+    MAX_ID_LENGTH,
+    MAX_LOCATION_LENGTH,
+    MAX_NAME_LENGTH,
+    MAX_STORE_HEIGHT_M,
+    MAX_STORE_WIDTH_M,
+    MIN_STORE_HEIGHT_M,
+    MIN_STORE_WIDTH_M,
+    MIN_TEXT_LENGTH,
 )
 from app.exceptions import (
-	BoundaryError,
-	DuplicateBarcodeError,
-	DuplicateShelfError,
-	ItemNotFoundError,
-	OverlapError,
-	ShelfNotEmptyError,
-	ValidationError,
+    BoundaryError,
+    DuplicateBarcodeError,
+    DuplicateShelfError,
+    ItemNotFoundError,
+    OverlapError,
+    ShelfNotEmptyError,
+    ValidationError,
 )
 from app.models.geometry import Dimensions, FloorRect
 from app.models.product import Product
@@ -40,184 +40,186 @@ from app.utils import NumericBounds, TextLimits, validate_number_in_range, valid
 
 @dataclass(frozen=True)
 class SupermarketSpec:
-	"""Parameter object for Supermarket creation."""
+    """Parameter object for Supermarket creation."""
 
-	supermarket_id: str
-	name: str
-	location: str
-	size: Dimensions
+    supermarket_id: str
+    name: str
+    location: str
+    size: Dimensions
 
 
 class Supermarket:
-	"""Represent a supermarket floor."""
+    """Represent a supermarket floor."""
 
-	def __init__(self, spec: SupermarketSpec) -> None:
-		"""Initialize validated supermarket instance."""
-		if not isinstance(spec, SupermarketSpec):
-			raise ValidationError(ERR_INVALID_TYPE.format(field="spec", expected="SupermarketSpec"))
+    def __init__(self, spec: SupermarketSpec) -> None:
+        """Initialize validated supermarket instance."""
+        if not isinstance(spec, SupermarketSpec):
+            raise ValidationError(ERR_INVALID_TYPE.format(field="spec", expected="SupermarketSpec"))
 
-		self._supermarket_id = validate_text(
-			spec.supermarket_id,
-			"supermarket_id",
-			TextLimits(MIN_TEXT_LENGTH, MAX_ID_LENGTH),
-		)
-		self._name = self._validate_name(spec.name)
-		self._location = self._validate_location(spec.location)
-		self._size = self._validate_size(spec.size)
-		self._shelves: dict[int, Shelf] = {}
+        self._supermarket_id = validate_text(
+            spec.supermarket_id,
+            "supermarket_id",
+            TextLimits(MIN_TEXT_LENGTH, MAX_ID_LENGTH),
+        )
+        self._name = self._validate_name(spec.name)
+        self._location = self._validate_location(spec.location)
+        self._size = self._validate_size(spec.size)
+        self._shelves: dict[int, Shelf] = {}
 
-	@property
-	def supermarket_id(self) -> str:
-		"""Return immutable supermarket ID."""
-		return self._supermarket_id
+    @property
+    def supermarket_id(self) -> str:
+        """Return immutable supermarket ID."""
+        return self._supermarket_id
 
-	@property
-	def name(self) -> str:
-		"""Return supermarket name."""
-		return self._name
+    @property
+    def name(self) -> str:
+        """Return supermarket name."""
+        return self._name
 
-	@name.setter
-	def name(self, value: str) -> None:
-		"""Update validated supermarket name."""
-		self._name = self._validate_name(value)
+    @name.setter
+    def name(self, value: str) -> None:
+        """Update validated supermarket name."""
+        self._name = self._validate_name(value)
 
-	@property
-	def location(self) -> str:
-		"""Return supermarket location."""
-		return self._location
+    @property
+    def location(self) -> str:
+        """Return supermarket location."""
+        return self._location
 
-	@location.setter
-	def location(self, value: str) -> None:
-		"""Update validated supermarket location."""
-		self._location = self._validate_location(value)
+    @location.setter
+    def location(self, value: str) -> None:
+        """Update validated supermarket location."""
+        self._location = self._validate_location(value)
 
-	@property
-	def size(self) -> Dimensions:
-		"""Return floor dimensions."""
-		return self._size
+    @property
+    def size(self) -> Dimensions:
+        """Return floor dimensions."""
+        return self._size
 
-	@size.setter
-	def size(self, value: Dimensions) -> None:
-		"""Resize store if shelves still fit."""
-		validated = self._validate_size(value)
-		for shelf in self._shelves.values():
-			if not shelf.fits_within(validated):
-				raise BoundaryError(ERR_STORE_TOO_SMALL.format(shelf_number=shelf.shelf_number))
-		self._size = validated
+    @size.setter
+    def size(self, value: Dimensions) -> None:
+        """Resize store if shelves still fit."""
+        validated = self._validate_size(value)
+        for shelf in self._shelves.values():
+            if not shelf.fits_within(validated):
+                raise BoundaryError(ERR_STORE_TOO_SMALL.format(shelf_number=shelf.shelf_number))
+        self._size = validated
 
-	@property
-	def width(self) -> float:
-		"""Return store floor width."""
-		return self._size.width
+    @property
+    def width(self) -> float:
+        """Return store floor width."""
+        return self._size.width
 
-	@property
-	def height(self) -> float:
-		"""Return store floor height."""
-		return self._size.height
+    @property
+    def height(self) -> float:
+        """Return store floor height."""
+        return self._size.height
 
-	@property
-	def shelves(self) -> tuple[Shelf, ...]:
-		"""Return read-only shelf snapshot."""
-		return tuple(self._shelves.values())
+    @property
+    def shelves(self) -> tuple[Shelf, ...]:
+        """Return read-only shelf snapshot."""
+        return tuple(self._shelves.values())
 
-	def get_all_products(self) -> list[Product]:
-		"""Collect all products from shelves."""
-		return [product for shelf in self._shelves.values() for product in shelf.products]
+    def get_all_products(self) -> list[Product]:
+        """Collect all products from shelves."""
+        return [product for shelf in self._shelves.values() for product in shelf.products]
 
-	def add_shelf(self, shelf: Shelf) -> None:
-		"""Add shelf after boundary and overlap checks."""
-		if not isinstance(shelf, Shelf):
-			raise ValidationError(ERR_INVALID_TYPE.format(field="shelf", expected="Shelf"))
+    def add_shelf(self, shelf: Shelf) -> None:
+        """Add shelf after boundary and overlap checks."""
+        if not isinstance(shelf, Shelf):
+            raise ValidationError(ERR_INVALID_TYPE.format(field="shelf", expected="Shelf"))
 
-		if shelf.shelf_number in self._shelves:
-			raise DuplicateShelfError(ERR_DUPLICATE_SHELF.format(shelf_number=shelf.shelf_number))
+        if shelf.shelf_number in self._shelves:
+            raise DuplicateShelfError(ERR_DUPLICATE_SHELF.format(shelf_number=shelf.shelf_number))
 
-		if not shelf.fits_within(self._size):
-			raise BoundaryError(ERR_SHELF_OUT_OF_BOUNDS.format(shelf_number=shelf.shelf_number))
+        if not shelf.fits_within(self._size):
+            raise BoundaryError(ERR_SHELF_OUT_OF_BOUNDS.format(shelf_number=shelf.shelf_number))
 
-		self._ensure_no_overlap(shelf.shelf_number, shelf.rect)
-		self._ensure_shelf_barcodes_unique(shelf)
-		self._shelves[shelf.shelf_number] = shelf
+        self._ensure_no_overlap(shelf.shelf_number, shelf.rect)
+        self._ensure_shelf_barcodes_unique(shelf)
+        self._shelves[shelf.shelf_number] = shelf
 
-	def update_shelf_rect(self, shelf_number: int, new_rect: FloorRect) -> None:
-		"""Move or resize shelf safely."""
-		shelf = self.get_shelf(shelf_number)
-		if not isinstance(new_rect, FloorRect):
-			raise ValidationError(ERR_INVALID_TYPE.format(field="new_rect", expected="FloorRect"))
+    def update_shelf_rect(self, shelf_number: int, new_rect: FloorRect) -> None:
+        """Move or resize shelf safely."""
+        shelf = self.get_shelf(shelf_number)
+        if not isinstance(new_rect, FloorRect):
+            raise ValidationError(ERR_INVALID_TYPE.format(field="new_rect", expected="FloorRect"))
 
-		if not new_rect.fits_within(self._size):
-			raise BoundaryError(ERR_SHELF_OUT_OF_BOUNDS.format(shelf_number=shelf_number))
+        if not new_rect.fits_within(self._size):
+            raise BoundaryError(ERR_SHELF_OUT_OF_BOUNDS.format(shelf_number=shelf_number))
 
-		self._ensure_no_overlap(shelf_number, new_rect)
-		shelf.rect = new_rect
+        self._ensure_no_overlap(shelf_number, new_rect)
+        shelf.rect = new_rect
 
-	def remove_shelf(self, shelf_number: int, force: bool = False) -> Shelf:
-		"""Remove empty shelf or raise error."""
-		shelf = self.get_shelf(shelf_number)
-		if shelf.has_products() and not force:
-			raise ShelfNotEmptyError(ERR_SHELF_NOT_EMPTY.format(shelf_number=shelf_number))
-		return self._shelves.pop(shelf_number)
+    def remove_shelf(self, shelf_number: int, force: bool = False) -> Shelf:
+        """Remove empty shelf or raise error."""
+        shelf = self.get_shelf(shelf_number)
+        if shelf.has_products() and not force:
+            raise ShelfNotEmptyError(ERR_SHELF_NOT_EMPTY.format(shelf_number=shelf_number))
+        return self._shelves.pop(shelf_number)
 
-	def get_shelf(self, shelf_number: int) -> Shelf:
-		"""Return shelf by number."""
-		shelf = self._shelves.get(shelf_number)
-		if shelf is None:
-			raise ItemNotFoundError(ERR_ITEM_NOT_FOUND.format(item="Shelf", identifier=shelf_number))
-		return shelf
+    def get_shelf(self, shelf_number: int) -> Shelf:
+        """Return shelf by number."""
+        shelf = self._shelves.get(shelf_number)
+        if shelf is None:
+            raise ItemNotFoundError(
+                ERR_ITEM_NOT_FOUND.format(item="Shelf", identifier=shelf_number)
+            )
+        return shelf
 
-	def add_product(self, product: Product) -> None:
-		"""Add product enforcing store-wide barcode uniqueness."""
-		if not isinstance(product, Product):
-			raise ValidationError(ERR_INVALID_TYPE.format(field="product", expected="Product"))
+    def add_product(self, product: Product) -> None:
+        """Add product enforcing store-wide barcode uniqueness."""
+        if not isinstance(product, Product):
+            raise ValidationError(ERR_INVALID_TYPE.format(field="product", expected="Product"))
 
-		shelf = self.get_shelf(product.shelf_number)
-		if self.has_barcode(product.barcode):
-			raise DuplicateBarcodeError(ERR_DUPLICATE_BARCODE.format(barcode=product.barcode))
-		shelf.add_product(product)
+        shelf = self.get_shelf(product.shelf_number)
+        if self.has_barcode(product.barcode):
+            raise DuplicateBarcodeError(ERR_DUPLICATE_BARCODE.format(barcode=product.barcode))
+        shelf.add_product(product)
 
-	def has_barcode(self, barcode: str) -> bool:
-		"""Return True when barcode exists in store."""
-		return any(shelf.has_barcode(barcode) for shelf in self._shelves.values())
+    def has_barcode(self, barcode: str) -> bool:
+        """Return True when barcode exists in store."""
+        return any(shelf.has_barcode(barcode) for shelf in self._shelves.values())
 
-	def find_product_by_barcode(self, barcode: str) -> Product | None:
-		"""Find product by barcode across shelves."""
-		for shelf in self._shelves.values():
-			for product in shelf.products:
-				if product.barcode == barcode:
-					return product
-		return None
+    def find_product_by_barcode(self, barcode: str) -> Product | None:
+        """Find product by barcode across shelves."""
+        for shelf in self._shelves.values():
+            for product in shelf.products:
+                if product.barcode == barcode:
+                    return product
+        return None
 
-	def _validate_name(self, value: str) -> str:
-		return validate_text(value, "name", TextLimits(MIN_TEXT_LENGTH, MAX_NAME_LENGTH))
+    def _validate_name(self, value: str) -> str:
+        return validate_text(value, "name", TextLimits(MIN_TEXT_LENGTH, MAX_NAME_LENGTH))
 
-	def _validate_location(self, value: str) -> str:
-		return validate_text(value, "location", TextLimits(MIN_TEXT_LENGTH, MAX_LOCATION_LENGTH))
+    def _validate_location(self, value: str) -> str:
+        return validate_text(value, "location", TextLimits(MIN_TEXT_LENGTH, MAX_LOCATION_LENGTH))
 
-	def _validate_size(self, value: Dimensions) -> Dimensions:
-		if not isinstance(value, Dimensions):
-			raise ValidationError(ERR_INVALID_TYPE.format(field="size", expected="Dimensions"))
-		validate_number_in_range(
-			value.width,
-			"store.width",
-			NumericBounds(MIN_STORE_WIDTH_M, MAX_STORE_WIDTH_M),
-		)
-		validate_number_in_range(
-			value.height,
-			"store.height",
-			NumericBounds(MIN_STORE_HEIGHT_M, MAX_STORE_HEIGHT_M),
-		)
-		return value
+    def _validate_size(self, value: Dimensions) -> Dimensions:
+        if not isinstance(value, Dimensions):
+            raise ValidationError(ERR_INVALID_TYPE.format(field="size", expected="Dimensions"))
+        validate_number_in_range(
+            value.width,
+            "store.width",
+            NumericBounds(MIN_STORE_WIDTH_M, MAX_STORE_WIDTH_M),
+        )
+        validate_number_in_range(
+            value.height,
+            "store.height",
+            NumericBounds(MIN_STORE_HEIGHT_M, MAX_STORE_HEIGHT_M),
+        )
+        return value
 
-	def _ensure_no_overlap(self, shelf_number: int, rect: FloorRect) -> None:
-		if ALLOW_SHELF_OVERLAP:
-			return
-		for other_number, other_shelf in self._shelves.items():
-			if other_number == shelf_number:
-				continue
-			if rect.overlaps_with(other_shelf.rect):
-				raise OverlapError(ERR_SHELF_OVERLAP.format(shelf_number=shelf_number))
+    def _ensure_no_overlap(self, shelf_number: int, rect: FloorRect) -> None:
+        if ALLOW_SHELF_OVERLAP:
+            return
+        for other_number, other_shelf in self._shelves.items():
+            if other_number == shelf_number:
+                continue
+            if rect.overlaps_with(other_shelf.rect):
+                raise OverlapError(ERR_SHELF_OVERLAP.format(shelf_number=shelf_number))
 
-	def _ensure_shelf_barcodes_unique(self, shelf: Shelf) -> None:
-		for product in shelf.products:
-			if self.has_barcode(product.barcode):
-				raise DuplicateBarcodeError(ERR_DUPLICATE_BARCODE.format(barcode=product.barcode))
+    def _ensure_shelf_barcodes_unique(self, shelf: Shelf) -> None:
+        for product in shelf.products:
+            if self.has_barcode(product.barcode):
+                raise DuplicateBarcodeError(ERR_DUPLICATE_BARCODE.format(barcode=product.barcode))
