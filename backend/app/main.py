@@ -53,7 +53,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         db_manager = DatabaseManager(resolved_settings.sqlite_db_path)
         await db_manager.initialize()
-        demo_manager = DemoSessionManager()
+        demo_manager = DemoSessionManager(
+            max_sessions=resolved_settings.demo_max_active_sessions,
+            max_edits=resolved_settings.demo_max_edits,
+            ttl_seconds=resolved_settings.demo_ttl_seconds,
+        )
         application.state.settings = resolved_settings
         application.state.db = db_manager
         application.state.demo_manager = demo_manager

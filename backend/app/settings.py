@@ -15,9 +15,13 @@ from app.constants import (
     DEFAULT_JWT_EXPIRE_MINUTES,
     DEFAULT_LOG_LEVEL,
     DEFAULT_SQLITE_DB_PATH,
+    DEMO_MAX_ACTIVE_SESSIONS,
+    DEMO_MAX_EDITS,
+    DEMO_TTL_SECONDS,
     DEV_FALLBACK_JWT_SECRET,
     ENV_DEVELOPMENT,
     ENV_PRODUCTION,
+    ERR_INVALID_CORS_ORIGIN,
     ERR_MISSING_JWT_SECRET,
     MIN_JWT_SECRET_LENGTH,
     ROLE_MANAGER,
@@ -45,6 +49,9 @@ class Settings:
     seed_manager_password: str
     seed_manager_role: str
     trust_proxy_headers: bool = False
+    demo_max_edits: int = DEMO_MAX_EDITS
+    demo_ttl_seconds: int = DEMO_TTL_SECONDS
+    demo_max_active_sessions: int = DEMO_MAX_ACTIVE_SESSIONS
 
 
 def _parse_bool(raw_value: str | None, default: bool) -> bool:
@@ -65,17 +72,30 @@ def _parse_int(raw_value: str | None, default: int, field_name: str) -> int:
     return parsed
 
 
-def _parse_origins(raw_origins: str | None) -> tuple[str, ...]:
+def _parse_origins(raw_origins: str | None, app_env: str) -> tuple[str, ...]:
     if raw_origins is None or not raw_origins.strip():
         return DEFAULT_CORS_ORIGINS
-    origins = tuple(item.strip() for item in raw_origins.split(",") if item.strip())
-    return origins or DEFAULT_CORS_ORIGINS
+    cleaned_items: list[str] = []
+    for item in raw_origins.split(","):
+        origin = item.strip().rstrip("/")
+        if not origin:
+            continue
+        if app_env == ENV_PRODUCTION and (
+            origin == "*" or not origin.startswith(("http://", "https://"))
+        ):
+            raise ValidationError(ERR_INVALID_CORS_ORIGIN)
+        cleaned_items.append(origin)
+    if app_env == ENV_PRODUCTION and not cleaned_items:
+        raise ValidationError(ERR_INVALID_CORS_ORIGIN)
+    return tuple(cleaned_items) or DEFAULT_CORS_ORIGINS
 
 
 def _resolve_jwt_secret(raw_secret: str | None, app_env: str) -> str:
     cleaned = "" if raw_secret is None else raw_secret.strip()
     if cleaned and cleaned != _PLACEHOLDER_SECRET:
-        if app_env == ENV_PRODUCTION and len(cleaned) < MIN_JWT_SECRET_LENGTH:
+        if app_env == ENV_PRODUCTION and (
+            cleaned == DEV_FALLBACK_JWT_SECRET or len(cleaned) < MIN_JWT_SECRET_LENGTH
+        ):
             raise ValidationError(ERR_MISSING_JWT_SECRET)
         return cleaned
     if app_env == ENV_PRODUCTION:
@@ -90,6 +110,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
 
     app_env = (os.getenv("APP_ENV") or ENV_DEVELOPMENT).strip().lower()
     raw_log_file = (os.getenv("LOG_FILE_PATH") or "").strip()
+    raw_origins = os.getenv("CORS_ALLOWED_ORIGINS") or os.getenv("ALLOWED_ORIGINS")
 
     return Settings(
         app_name=(os.getenv("APP_NAME") or DEFAULT_APP_NAME).strip(),
@@ -102,13 +123,28 @@ def load_settings(env_file: Path | None = None) -> Settings:
             DEFAULT_JWT_EXPIRE_MINUTES,
             "JWT_EXPIRE_MINUTES",
         ),
-        cors_allowed_origins=_parse_origins(os.getenv("CORS_ALLOWED_ORIGINS")),
+        cors_allowed_origins=_parse_origins(raw_origins, app_env),
         log_level=(os.getenv("LOG_LEVEL") or DEFAULT_LOG_LEVEL).strip().upper(),
         log_file_path=raw_log_file or None,
         seed_manager_username=(os.getenv("SEED_MANAGER_USERNAME") or "").strip(),
         seed_manager_password=os.getenv("SEED_MANAGER_PASSWORD") or "",
         seed_manager_role=(os.getenv("SEED_MANAGER_ROLE") or ROLE_MANAGER).strip(),
         trust_proxy_headers=_parse_bool(os.getenv("TRUST_PROXY_HEADERS"), default=False),
+        demo_max_edits=_parse_int(
+            os.getenv("DEMO_MAX_EDITS"),
+            DEMO_MAX_EDITS,
+            "DEMO_MAX_EDITS",
+        ),
+        demo_ttl_seconds=_parse_int(
+            os.getenv("DEMO_TTL_SECONDS"),
+            DEMO_TTL_SECONDS,
+            "DEMO_TTL_SECONDS",
+        ),
+        demo_max_active_sessions=_parse_int(
+            os.getenv("DEMO_MAX_ACTIVE_SESSIONS"),
+            DEMO_MAX_ACTIVE_SESSIONS,
+            "DEMO_MAX_ACTIVE_SESSIONS",
+        ),
     )
 
 

@@ -48,10 +48,13 @@ from app.schemas import (
     ShelfLimitsSchema,
     StoreLimitsSchema,
 )
+from app.settings import Settings
 
 
-def get_public_config() -> ConfigResponse:
-    """Build config response from constants."""
+def get_public_config(settings: Settings | None = None) -> ConfigResponse:
+    """Build config response from constants and runtime settings."""
+    max_edits = DEMO_MAX_EDITS if settings is None else settings.demo_max_edits
+    ttl_seconds = DEMO_TTL_SECONDS if settings is None else settings.demo_ttl_seconds
     return ConfigResponse(
         api_version=API_V1_PREFIX,
         coordinate_unit=COORDINATE_UNIT,
@@ -104,7 +107,7 @@ def get_public_config() -> ConfigResponse:
             max_length=MAX_BARCODE_LENGTH,
         ),
         demo_limits=DemoLimitsSchema(
-            max_edits=DEMO_MAX_EDITS,
-            ttl_seconds=DEMO_TTL_SECONDS,
+            max_edits=max_edits,
+            ttl_seconds=ttl_seconds,
         ),
     )

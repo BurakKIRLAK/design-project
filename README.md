@@ -18,13 +18,13 @@ Store managers can design 2D store layouts with grid-snapped shelves, manage pro
 cp .env.example .env
 ```
 
-2. Build and start the single-worker API container (runs pending SQL migrations before starting `uvicorn`):
+2. Build and start the single-worker API container (runs pending SQL migrations and auto-seeds when `SEED_MANAGER_USERNAME` and `SEED_MANAGER_PASSWORD` are set before starting `uvicorn`):
 
 ```bash
 docker compose up -d --build
 ```
 
-3. Seed the manager account inside the running container:
+3. Optionally run or re-sync the manager seed manually inside the running container:
 
 ```bash
 docker compose exec api python -m app.seed
@@ -67,8 +67,8 @@ make new-migration NAME=your_migration_name
    * Set `APP_ENV=production`, `TRUST_PROXY_HEADERS=true`, and add your Vercel origin to `CORS_ALLOWED_ORIGINS` in `.env`.
    * Start with `docker compose up -d --build`; SQLite data persists in the `supermarket_data` Docker volume across container rebuilds.
 2. **Frontend (Vercel):**
-   * Update `PRODUCTION_API_BASE_URL` in `frontend/js/constants.js` to your HTTPS backend domain.
-   * Deploy the `frontend` directory as a static site on Vercel (Framework Preset: `Other`, Output Directory: `.`).
+   * Update `PRODUCTION_API_BASE_URL` in `frontend/js/constants.js` to your HTTPS Cloudflare Tunnel backend domain.
+   * Deploy the `frontend` directory as a static site on Vercel (Root Directory: `frontend`, Framework Preset: `Other`; uses `frontend/vercel.json`).
 
 ## Live Demo & Screenshots
 

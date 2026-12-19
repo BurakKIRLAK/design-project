@@ -71,32 +71,50 @@ class TestSecurityAndSettings(unittest.TestCase):
         with self.assertRaises(AuthenticationError):
             decode_access_token(expired_token, settings)
 
-    def test_settings_production_secret_validation(self) -> None:
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "APP_ENV": "production",
-                    "JWT_SECRET": "GENERATE_SECRET",
-                    "CORS_ALLOWED_ORIGINS": "https://app.example.com, https://admin.example.com",
-                },
-                clear=True,
-            ),
-            self.assertRaises(ValidationError),
+    def test_settings_production_secret_and_cors_validation(self) -> None:
+        for bad_env in (
+            {
+                "APP_ENV": "production",
+                "JWT_SECRET": "GENERATE_SECRET",
+                "CORS_ALLOWED_ORIGINS": "https://app.example.com",
+            },
+            {
+                "APP_ENV": "production",
+                "JWT_SECRET": "dev-only-insecure-secret-change-in-production-32bytes",
+                "CORS_ALLOWED_ORIGINS": "https://app.example.com",
+            },
+            {
+                "APP_ENV": "production",
+                "JWT_SECRET": "x" * 32,
+                "CORS_ALLOWED_ORIGINS": "*",
+            },
         ):
-            load_settings()
+            with self.subTest(bad_env=bad_env), patch.dict(os.environ, bad_env, clear=True):
+                with self.assertRaises(ValidationError):
+                    load_settings()
 
         with patch.dict(
             os.environ,
             {
                 "APP_ENV": "production",
                 "JWT_SECRET": "x" * 32,
-                "CORS_ALLOWED_ORIGINS": "https://app.example.com",
+                "ALLOWED_ORIGINS": "https://app.example.com/, https://admin.example.com/",
+                "DEMO_MAX_EDITS": "15",
+                "DEMO_TTL_SECONDS": "3600",
+                "DEMO_MAX_ACTIVE_SESSIONS": "100",
+                "TRUST_PROXY_HEADERS": "true",
             },
             clear=True,
         ):
             loaded = load_settings()
-            self.assertEqual(loaded.cors_allowed_origins, ("https://app.example.com",))
+            self.assertEqual(
+                loaded.cors_allowed_origins,
+                ("https://app.example.com", "https://admin.example.com"),
+            )
+            self.assertEqual(loaded.demo_max_edits, 15)
+            self.assertEqual(loaded.demo_ttl_seconds, 3600)
+            self.assertEqual(loaded.demo_max_active_sessions, 100)
+            self.assertTrue(loaded.trust_proxy_headers)
 
     def test_logger_writes_rotating_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

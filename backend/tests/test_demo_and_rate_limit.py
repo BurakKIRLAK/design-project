@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
-from app.constants import DEMO_MAX_EDITS
+from fastapi.testclient import TestClient
+
+from app.constants import API_V1_PREFIX, DEMO_MAX_EDITS, RATE_LIMIT_DEMO_CREATE_MAX
+from app.main import create_app
+from tests.test_security_and_settings import make_test_settings
 from app.exceptions import (
     DemoCapacityError,
     DemoLimitReachedError,
@@ -114,3 +121,53 @@ class TestDemoAndRateLimit(unittest.IsolatedAsyncioTestCase):
         await limiter.check("10.0.0.2", rule)
         await limiter.check("10.0.0.3", rule)
         self.assertLessEqual(len(limiter._buckets), 2)
+
+    def test_proxy_client_ip_resolution_and_options_bypass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base_settings = make_test_settings(db_path=str(Path(tmp_dir) / "proxy.db"))
+            trusted_settings = replace(base_settings, trust_proxy_headers=True)
+            app = create_app(trusted_settings)
+            with TestClient(app) as client:
+                for _ in range(RATE_LIMIT_DEMO_CREATE_MAX):
+                    resp = client.post(
+                        f"{API_V1_PREFIX}/demo/session",
+                        headers={
+                            "CF-Connecting-IP": "198.51.100.10",
+                            "X-Forwarded-For": "203.0.113.99, 10.0.0.1",
+                        },
+                    )
+                    self.assertEqual(resp.status_code, 201)
+
+                blocked_a = client.post(
+                    f"{API_V1_PREFIX}/demo/session",
+                    headers={"CF-Connecting-IP": "198.51.100.10"},
+                )
+                self.assertEqual(blocked_a.status_code, 429)
+
+                # Different CF-Connecting-IP gets its own independent bucket.
+                allowed_b = client.post(
+                    f"{API_V1_PREFIX}/demo/session",
+                    headers={"CF-Connecting-IP": "198.51.100.20"},
+                )
+                self.assertEqual(allowed_b.status_code, 201)
+
+                # Malformed header falls back safely and X-Forwarded-For uses leftmost IP.
+                allowed_xff = client.post(
+                    f"{API_V1_PREFIX}/demo/session",
+                    headers={
+                        "CF-Connecting-IP": "not-an-ip",
+                        "X-Forwarded-For": "203.0.113.55, 10.0.0.2",
+                    },
+                )
+                self.assertEqual(allowed_xff.status_code, 201)
+
+                # OPTIONS preflight is never throttled even when IP quota is exhausted.
+                preflight = client.options(
+                    f"{API_V1_PREFIX}/stores",
+                    headers={
+                        "Origin": "http://localhost:3000",
+                        "Access-Control-Request-Method": "GET",
+                        "CF-Connecting-IP": "198.51.100.10",
+                    },
+                )
+                self.assertEqual(preflight.status_code, 200)

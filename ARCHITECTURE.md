@@ -44,6 +44,7 @@ Design_Project/
 │   └── tests/                      # Test fabrikası (helpers.py) ve modüler testler (test_*.py)
 ├── frontend/
 │   ├── index.html                  # Tek sayfa kabuğu ve modal/drawer şablonları
+│   ├── vercel.json                 # Vercel statik barındırma başlık ve yönlendirme ayarları
 │   ├── css/styles.css              # Light/Dark tema tokenları ve duyarlı yerleşim
 │   └── js/                         # ui.js, api.js, canvas.js, fixtures.js, layout.js, minimap.js, search.js, export.js, helpers.js, constants.js
 ├── data/supermarket.db             # Kalıcı SQLite veritabanı dosyası (çalışma anında -wal/-shm oluşur)
@@ -68,7 +69,7 @@ Design_Project/
   * `minimap.js` (`ShelfMinimapController`) raf içi Front/Back pin sürükleme kontrolünü, `search.js` (`ProductSearchController`) `300ms` debounce + `AbortController` ile ürün aramayı, `export.js` ise sunucuya yük bindirmeden `stage.toDataURL` ile başlık/lejantlı PNG üretimini üstlenir.
 * **API & Güvenlik Katmanı (`routes/`, `dependencies.py`, `rate_limiter.py`, `error_handlers.py`):**
   * `get_current_actor()` gelen isteği `Authorization: Bearer` (JWT -> Yönetici) veya `X-Demo-Session` (RAM -> Demo) olarak `ActorContext` nesnesine çözer.
-  * `InMemoryRateLimiter` genel (`120/60sn`), giriş (`15/60sn`) ve demo oluşturma (`5/300sn`) kovalarını IP bazlı sınırlar.
+  * `InMemoryRateLimiter` genel (`120/60sn`), giriş (`15/60sn`) ve demo oluşturma (`5/300sn`) kovalarını IP bazlı sınırlar (`TRUST_PROXY_HEADERS=true` iken `CF-Connecting-IP` ve `X-Forwarded-For` okunur, `OPTIONS` istekleri atlanır).
   * `register_error_handlers()` tüm domain, Pydantic, auth, limit ve SQLite hatalarını tek tip `ErrorResponse(code, message, details)` JSON çıktısına çevirir.
 * **Servis & Strateji Katmanı (`services/`):**
   * `StoreService` ve `TemplateService` gelen şemaları OOP modellerine dönüştürür; aktör tipine göre `DemoStoreBackend` veya `SqlStoreBackend` stratejisine delege eder.

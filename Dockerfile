@@ -9,7 +9,8 @@ WORKDIR /app
 RUN groupadd --gid 10001 appgroup \
     && useradd --uid 10001 --gid appgroup --shell /usr/sbin/nologin --create-home appuser \
     && mkdir -p /app/data /app/logs \
-    && chown -R appuser:appgroup /app
+    && chown -R appuser:appgroup /app \
+    && chmod 0750 /app/data /app/logs
 
 COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt
@@ -24,4 +25,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
 
-CMD ["sh", "-c", "python -m app.migrate up && exec uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --workers 1"]
+CMD ["sh", "-c", "python -m app.migrate up && if [ -n \"${SEED_MANAGER_USERNAME:-}\" ] && [ -n \"${SEED_MANAGER_PASSWORD:-}\" ]; then python -m app.seed; fi && exec uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers"]

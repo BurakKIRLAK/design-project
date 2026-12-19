@@ -10,6 +10,7 @@ services:
     environment:
       SQLITE_DB_PATH: /app/data/supermarket.db
       LOG_FILE_PATH: /app/logs/backend.log
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,172.16.0.0/12}
     ports:
       - "${API_BIND_HOST:-127.0.0.1}:${API_PORT:-8000}:8000"
     volumes:

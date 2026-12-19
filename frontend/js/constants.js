@@ -2,16 +2,21 @@
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
 const LOCAL_API_PORT = 8000;
+// Replace with your live Cloudflare Tunnel HTTPS URL before Vercel deploy.
 const PRODUCTION_API_BASE_URL = "https://api.supermarket-catalog.example.com";
 
-/** Detect backend base URL from host. */
+/** Detect backend base URL from host or meta override. */
 export function resolveApiBaseUrl() {
   const { hostname, protocol } = window.location;
   if (LOCAL_HOSTS.has(hostname)) {
     const safeProtocol = protocol === "https:" ? "https:" : "http:";
     return `${safeProtocol}//${hostname}:${LOCAL_API_PORT}`;
   }
-  return PRODUCTION_API_BASE_URL;
+  const metaEl =
+    typeof document !== "undefined" ? document.querySelector("meta[name='api-base-url']") : null;
+  const metaUrl = metaEl ? metaEl.getAttribute("content")?.trim() || "" : "";
+  const rawUrl = metaUrl || PRODUCTION_API_BASE_URL;
+  return rawUrl.replace(/\/+$/, "");
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();

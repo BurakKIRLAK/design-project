@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
@@ -12,8 +13,10 @@ from app.constants import (
     ERR_INVALID_TOKEN,
     ERR_UNAUTHORIZED,
     HEADER_AUTHORIZATION,
+    HEADER_CF_CONNECTING_IP,
     HEADER_DEMO_SESSION,
     HEADER_FORWARDED_FOR,
+    HTTP_METHOD_OPTIONS,
     RATE_LIMIT_AUTH_LOGIN_MAX,
     RATE_LIMIT_AUTH_LOGIN_WINDOW_S,
     RATE_LIMIT_BUCKET_AUTH_LOGIN,
@@ -139,14 +142,38 @@ def get_template_service(
     )
 
 
+def _parse_valid_ip(raw_value: str) -> str | None:
+    cleaned = raw_value.strip()
+    if not cleaned:
+        return None
+    try:
+        return str(ipaddress.ip_address(cleaned))
+    except ValueError:
+        return None
+
+
 def _extract_client_ip(request: Request, settings: Settings) -> str:
     if settings.trust_proxy_headers:
+        cf_ip = _parse_valid_ip(request.headers.get(HEADER_CF_CONNECTING_IP, ""))
+        if cf_ip is not None:
+            return cf_ip
         forwarded = request.headers.get(HEADER_FORWARDED_FOR, "").strip()
         if forwarded:
-            first_ip = forwarded.split(",")[0].strip()
-            if first_ip:
+            first_ip = _parse_valid_ip(forwarded.split(",")[0])
+            if first_ip is not None:
                 return first_ip
     return UNKNOWN_CLIENT_IP if request.client is None else request.client.host
+
+
+async def _enforce_rate_limit(
+    request: Request,
+    limiter: InMemoryRateLimiter,
+    settings: Settings,
+    rule: RateLimitRule,
+) -> None:
+    if request.method.upper() == HTTP_METHOD_OPTIONS:
+        return
+    await limiter.check(_extract_client_ip(request, settings), rule)
 
 
 async def check_general_rate_limit(
@@ -155,7 +182,7 @@ async def check_general_rate_limit(
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> None:
     """Enforce general per-IP rate limit."""
-    await limiter.check(_extract_client_ip(request, settings), _GENERAL_LIMIT_RULE)
+    await _enforce_rate_limit(request, limiter, settings, _GENERAL_LIMIT_RULE)
 
 
 async def check_demo_create_rate_limit(
@@ -164,7 +191,7 @@ async def check_demo_create_rate_limit(
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> None:
     """Enforce strict demo creation rate limit."""
-    await limiter.check(_extract_client_ip(request, settings), _DEMO_CREATE_LIMIT_RULE)
+    await _enforce_rate_limit(request, limiter, settings, _DEMO_CREATE_LIMIT_RULE)
 
 
 async def check_login_rate_limit(
@@ -173,7 +200,7 @@ async def check_login_rate_limit(
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> None:
     """Enforce login brute-force rate limit."""
-    await limiter.check(_extract_client_ip(request, settings), _AUTH_LOGIN_LIMIT_RULE)
+    await _enforce_rate_limit(request, limiter, settings, _AUTH_LOGIN_LIMIT_RULE)
 
 
 async def get_current_user(

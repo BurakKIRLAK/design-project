@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
 
 from app.constants import API_V1_PREFIX, APP_VERSION
+from app.dependencies import get_app_settings
 from app.schemas import ConfigResponse, HealthResponse
 from app.services.config_service import get_public_config
+from app.settings import Settings
 
 router = APIRouter(tags=["system"])
 
@@ -18,6 +22,8 @@ async def health_check() -> HealthResponse:
 
 
 @router.get(f"{API_V1_PREFIX}/config", response_model=ConfigResponse)
-async def read_config() -> ConfigResponse:
+async def read_config(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> ConfigResponse:
     """Return shared domain configuration."""
-    return get_public_config()
+    return get_public_config(settings)
