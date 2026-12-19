@@ -1,0 +1,1610 @@
+===== FILE: backend/app/settings.py =====
+"""Centralized environment settings loader."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from app.constants import (
+    DEFAULT_APP_NAME,
+    DEFAULT_CORS_ORIGINS,
+    DEFAULT_JWT_EXPIRE_MINUTES,
+    DEFAULT_LOG_LEVEL,
+    DEFAULT_SQLITE_DB_PATH,
+    DEMO_MAX_ACTIVE_SESSIONS,
+    DEMO_MAX_EDITS,
+    DEMO_TTL_SECONDS,
+    DEV_FALLBACK_JWT_SECRET,
+    ENV_DEVELOPMENT,
+    ENV_PRODUCTION,
+    ERR_INVALID_CORS_ORIGIN,
+    ERR_MISSING_JWT_SECRET,
+    MIN_JWT_SECRET_LENGTH,
+    ROLE_MANAGER,
+)
+from app.exceptions import ValidationError
+
+_PLACEHOLDER_SECRET = "GENERATE_SECRET"
+_DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Application runtime configuration."""
+
+    app_name: str
+    app_env: str
+    app_debug: bool
+    sqlite_db_path: str
+    jwt_secret: str
+    jwt_expire_minutes: int
+    cors_allowed_origins: tuple[str, ...]
+    log_level: str
+    log_file_path: str | None
+    seed_manager_username: str
+    seed_manager_password: str
+    seed_manager_role: str
+    trust_proxy_headers: bool = False
+    demo_max_edits: int = DEMO_MAX_EDITS
+    demo_ttl_seconds: int = DEMO_TTL_SECONDS
+    demo_max_active_sessions: int = DEMO_MAX_ACTIVE_SESSIONS
+
+
+def _parse_bool(raw_value: str | None, default: bool) -> bool:
+    if raw_value is None:
+        return default
+    return raw_value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_int(raw_value: str | None, default: int, field_name: str) -> int:
+    if raw_value is None or not raw_value.strip():
+        return default
+    try:
+        parsed = int(raw_value.strip())
+    except ValueError as err:
+        raise ValidationError(f"{field_name} must be an integer.") from err
+    if parsed <= 0:
+        raise ValidationError(f"{field_name} must be positive.")
+    return parsed
+
+
+def _parse_origins(raw_origins: str | None, app_env: str) -> tuple[str, ...]:
+    if raw_origins is None or not raw_origins.strip():
+        return DEFAULT_CORS_ORIGINS
+    cleaned_items: list[str] = []
+    for item in raw_origins.split(","):
+        origin = item.strip().rstrip("/")
+        if not origin:
+            continue
+        if app_env == ENV_PRODUCTION and (
+            origin == "*" or not origin.startswith(("http://", "https://"))
+        ):
+            raise ValidationError(ERR_INVALID_CORS_ORIGIN)
+        cleaned_items.append(origin)
+    if app_env == ENV_PRODUCTION and not cleaned_items:
+        raise ValidationError(ERR_INVALID_CORS_ORIGIN)
+    return tuple(cleaned_items) or DEFAULT_CORS_ORIGINS
+
+
+def _resolve_jwt_secret(raw_secret: str | None, app_env: str) -> str:
+    cleaned = "" if raw_secret is None else raw_secret.strip()
+    if cleaned and cleaned != _PLACEHOLDER_SECRET:
+        if app_env == ENV_PRODUCTION and (
+            cleaned == DEV_FALLBACK_JWT_SECRET or len(cleaned) < MIN_JWT_SECRET_LENGTH
+        ):
+            raise ValidationError(ERR_MISSING_JWT_SECRET)
+        return cleaned
+    if app_env == ENV_PRODUCTION:
+        raise ValidationError(ERR_MISSING_JWT_SECRET)
+    return DEV_FALLBACK_JWT_SECRET
+
+
+def load_settings(env_file: Path | None = None) -> Settings:
+    """Load settings from environment variables."""
+    target_env = env_file or (_DEFAULT_ENV_FILE if _DEFAULT_ENV_FILE.is_file() else None)
+    load_dotenv(dotenv_path=target_env, override=False)
+
+    app_env = (os.getenv("APP_ENV") or ENV_DEVELOPMENT).strip().lower()
+    raw_log_file = (os.getenv("LOG_FILE_PATH") or "").strip()
+    raw_origins = os.getenv("CORS_ALLOWED_ORIGINS") or os.getenv("ALLOWED_ORIGINS")
+
+    return Settings(
+        app_name=(os.getenv("APP_NAME") or DEFAULT_APP_NAME).strip(),
+        app_env=app_env,
+        app_debug=_parse_bool(os.getenv("APP_DEBUG"), default=app_env != ENV_PRODUCTION),
+        sqlite_db_path=(os.getenv("SQLITE_DB_PATH") or DEFAULT_SQLITE_DB_PATH).strip(),
+        jwt_secret=_resolve_jwt_secret(os.getenv("JWT_SECRET"), app_env),
+        jwt_expire_minutes=_parse_int(
+            os.getenv("JWT_EXPIRE_MINUTES"),
+            DEFAULT_JWT_EXPIRE_MINUTES,
+            "JWT_EXPIRE_MINUTES",
+        ),
+        cors_allowed_origins=_parse_origins(raw_origins, app_env),
+        log_level=(os.getenv("LOG_LEVEL") or DEFAULT_LOG_LEVEL).strip().upper(),
+        log_file_path=raw_log_file or None,
+        seed_manager_username=(os.getenv("SEED_MANAGER_USERNAME") or "").strip(),
+        seed_manager_password=os.getenv("SEED_MANAGER_PASSWORD") or "",
+        seed_manager_role=(os.getenv("SEED_MANAGER_ROLE") or ROLE_MANAGER).strip(),
+        trust_proxy_headers=_parse_bool(os.getenv("TRUST_PROXY_HEADERS"), default=False),
+        demo_max_edits=_parse_int(
+            os.getenv("DEMO_MAX_EDITS"),
+            DEMO_MAX_EDITS,
+            "DEMO_MAX_EDITS",
+        ),
+        demo_ttl_seconds=_parse_int(
+            os.getenv("DEMO_TTL_SECONDS"),
+            DEMO_TTL_SECONDS,
+            "DEMO_TTL_SECONDS",
+        ),
+        demo_max_active_sessions=_parse_int(
+            os.getenv("DEMO_MAX_ACTIVE_SESSIONS"),
+            DEMO_MAX_ACTIVE_SESSIONS,
+            "DEMO_MAX_ACTIVE_SESSIONS",
+        ),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached runtime settings."""
+    return load_settings()
+
+
+def reset_settings_cache() -> None:
+    """Clear cached settings instance."""
+    get_settings.cache_clear()
+
+
+===== FILE: backend/tests/test_security_and_settings.py =====
+"""Unit tests for security, settings, and logging."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from app.constants import ROLE_MANAGER
+from app.exceptions import AuthenticationError, ValidationError
+from app.logger import configure_logging, get_logger
+from app.security import (
+    TokenClaims,
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
+from app.settings import Settings, load_settings
+
+
+def make_test_settings(
+    db_path: str = ":memory:",
+    log_file_path: str | None = None,
+    jwt_expire_minutes: int = 60,
+) -> Settings:
+    """Build isolated Settings for tests."""
+    return Settings(
+        app_name="test-api",
+        app_env="test",
+        app_debug=True,
+        sqlite_db_path=db_path,
+        jwt_secret="test-jwt-secret-key-minimum-32-chars",
+        jwt_expire_minutes=jwt_expire_minutes,
+        cors_allowed_origins=("http://localhost:3000",),
+        log_level="INFO",
+        log_file_path=log_file_path,
+        seed_manager_username="manager_test",
+        seed_manager_password="StrongPassword123!",
+        seed_manager_role=ROLE_MANAGER,
+    )
+
+
+class TestSecurityAndSettings(unittest.TestCase):
+    def test_password_hashing_and_length_bounds(self) -> None:
+        hashed = hash_password("StrongPass123!")
+        self.assertTrue(verify_password("StrongPass123!", hashed))
+        self.assertFalse(verify_password("WrongPass123!", hashed))
+        self.assertFalse(verify_password("", hashed))
+        self.assertFalse(verify_password("StrongPass123!", "malformed-hash"))
+
+        for bad_password in ("short", "a" * 73):
+            with self.subTest(bad_password=bad_password), self.assertRaises(ValidationError):
+                hash_password(bad_password)
+
+    def test_jwt_create_decode_and_expiry(self) -> None:
+        settings = make_test_settings()
+        claims = TokenClaims(user_id="u-1", username="manager_eray", role=ROLE_MANAGER)
+        token = create_access_token(claims, settings)
+        decoded = decode_access_token(token, settings)
+        self.assertEqual(decoded, claims)
+
+        with self.assertRaises(AuthenticationError):
+            decode_access_token("invalid.token.value", settings)
+
+        expired_settings = replace(settings, jwt_expire_minutes=-1)
+        expired_token = create_access_token(claims, expired_settings)
+        with self.assertRaises(AuthenticationError):
+            decode_access_token(expired_token, settings)
+
+    def test_settings_production_secret_and_cors_validation(self) -> None:
+        for bad_env in (
+            {
+                "APP_ENV": "production",
+                "JWT_SECRET": "GENERATE_SECRET",
+                "CORS_ALLOWED_ORIGINS": "https://app.example.com",
+            },
+            {
+                "APP_ENV": "production",
+                "JWT_SECRET": "dev-only-insecure-secret-change-in-production-32bytes",
+                "CORS_ALLOWED_ORIGINS": "https://app.example.com",
+            },
+            {
+                "APP_ENV": "production",
+                "JWT_SECRET": "x" * 32,
+                "CORS_ALLOWED_ORIGINS": "*",
+            },
+        ):
+            with self.subTest(bad_env=bad_env), patch.dict(os.environ, bad_env, clear=True):
+                with self.assertRaises(ValidationError):
+                    load_settings()
+
+        with patch.dict(
+            os.environ,
+            {
+                "APP_ENV": "production",
+                "JWT_SECRET": "x" * 32,
+                "ALLOWED_ORIGINS": "https://app.example.com/, https://admin.example.com/",
+                "DEMO_MAX_EDITS": "15",
+                "DEMO_TTL_SECONDS": "3600",
+                "DEMO_MAX_ACTIVE_SESSIONS": "100",
+                "TRUST_PROXY_HEADERS": "true",
+            },
+            clear=True,
+        ):
+            loaded = load_settings()
+            self.assertEqual(
+                loaded.cors_allowed_origins,
+                ("https://app.example.com", "https://admin.example.com"),
+            )
+            self.assertEqual(loaded.demo_max_edits, 15)
+            self.assertEqual(loaded.demo_ttl_seconds, 3600)
+            self.assertEqual(loaded.demo_max_active_sessions, 100)
+            self.assertTrue(loaded.trust_proxy_headers)
+
+    def test_logger_writes_rotating_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            log_path = Path(tmp_dir) / "logs" / "app.log"
+            settings = make_test_settings(log_file_path=str(log_path))
+            configure_logging(settings)
+            get_logger("test.logger").info("Test log line")
+            configure_logging(make_test_settings(log_file_path=None))
+            self.assertTrue(log_path.exists())
+            self.assertIn("Test log line", log_path.read_text(encoding="utf-8"))
+
+
+===== FILE: backend/tests/helpers.py =====
+"""Shared domain test factories."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from app.constants import (
+    DEFAULT_FIXTURE_OPEN_SIDE,
+    DEFAULT_PRODUCT_POS_X,
+    DEFAULT_PRODUCT_POS_Y,
+    DEFAULT_SHELF_COLOR,
+    DEFAULT_SHELF_ICON,
+    DEFAULT_SHELF_ROTATION,
+    DEFAULT_SHELF_SHAPE,
+    DEFAULT_SHELF_TYPE,
+    FIXTURE_TYPE_CHECKOUT,
+    ROLE_MANAGER,
+)
+from app.models import (
+    Dimensions,
+    FloorRect,
+    Product,
+    ProductSpec,
+    Shelf,
+    ShelfSpec,
+    ShelfTemplate,
+    ShelfTemplateSpec,
+    StoreFixture,
+    StoreFixtureSpec,
+    Supermarket,
+    SupermarketSpec,
+    User,
+    UserSpec,
+)
+
+
+def make_product(
+    product_id: str = "prod-1",
+    barcode: str = "8690123456789",
+    expiration_date: str | date = "2027-01-15",
+    shelf_number: int = 1,
+    pos_x: float = DEFAULT_PRODUCT_POS_X,
+    pos_y: float = DEFAULT_PRODUCT_POS_Y,
+) -> Product:
+    """Build default Product for tests."""
+    return Product(
+        ProductSpec(
+            product_id=product_id,
+            name="Whole Milk 1L",
+            barcode=barcode,
+            expiration_date=expiration_date,
+            shelf_number=shelf_number,
+            pos_x=pos_x,
+            pos_y=pos_y,
+        )
+    )
+
+
+def make_shelf(
+    shelf_number: int = 1,
+    rect: FloorRect | None = None,
+    shape: str = DEFAULT_SHELF_SHAPE,
+    rotation: int = DEFAULT_SHELF_ROTATION,
+    shelf_type: str = DEFAULT_SHELF_TYPE,
+    color: str = DEFAULT_SHELF_COLOR,
+    icon: str = DEFAULT_SHELF_ICON,
+) -> Shelf:
+    """Build default Shelf for tests."""
+    target_rect = FloorRect(0.0, 0.0, 2.0, 1.0) if rect is None else rect
+    return Shelf(
+        ShelfSpec(
+            shelf_number=shelf_number,
+            label="Dairy",
+            rect=target_rect,
+            shape=shape,
+            rotation=rotation,
+            shelf_type=shelf_type,
+            color=color,
+            icon=icon,
+        )
+    )
+
+
+def make_supermarket(
+    supermarket_id: str = "store-1",
+    width: float = 20.0,
+    height: float = 15.0,
+) -> Supermarket:
+    """Build default Supermarket for tests."""
+    return Supermarket(
+        SupermarketSpec(
+            supermarket_id=supermarket_id,
+            name="Central Market",
+            location="Istanbul",
+            size=Dimensions(width=width, height=height),
+        )
+    )
+
+
+def make_user(
+    user_id: str = "user-1",
+    username: str = "manager_eray",
+    role: str = ROLE_MANAGER,
+) -> User:
+    """Build default User for tests."""
+    return User(
+        UserSpec(
+            user_id=user_id,
+            username=username,
+            hashed_password="$2b$12$examplehashedpasswordvalue",
+            role=role,
+        )
+    )
+
+
+def make_fixture(
+    fixture_id: str = "fix-1",
+    fixture_type: str = FIXTURE_TYPE_CHECKOUT,
+    rect: FloorRect | None = None,
+    label: str = "Checkout",
+    rotation: int = DEFAULT_SHELF_ROTATION,
+    open_side: str = DEFAULT_FIXTURE_OPEN_SIDE,
+) -> StoreFixture:
+    """Build default StoreFixture for tests."""
+    target_rect = FloorRect(0.0, 0.0, 2.0, 1.0) if rect is None else rect
+    return StoreFixture(
+        StoreFixtureSpec(
+            fixture_id=fixture_id,
+            fixture_type=fixture_type,
+            rect=target_rect,
+            label=label,
+            rotation=rotation,
+            open_side=open_side,
+        )
+    )
+
+
+def make_template(
+    template_id: str = "tpl-1",
+    name: str = "Standard Aisle",
+    width: float = 3.0,
+    height: float = 1.5,
+    shape: str = DEFAULT_SHELF_SHAPE,
+    shelf_type: str = DEFAULT_SHELF_TYPE,
+    color: str = DEFAULT_SHELF_COLOR,
+    icon: str = DEFAULT_SHELF_ICON,
+) -> ShelfTemplate:
+    """Build default ShelfTemplate for tests."""
+    return ShelfTemplate(
+        ShelfTemplateSpec(
+            template_id=template_id,
+            name=name,
+            width=width,
+            height=height,
+            shape=shape,
+            shelf_type=shelf_type,
+            color=color,
+            icon=icon,
+        )
+    )
+
+
+===== FILE: backend/app/constants.py =====
+"""Centralized domain limits and rules."""
+
+COORDINATE_UNIT = "m"
+GRID_SNAP_STEP_M = 0.5
+MIN_COORDINATE_M = 0.0
+FLOAT_TOLERANCE = 1e-9
+
+MIN_STORE_WIDTH_M = 5.0
+MAX_STORE_WIDTH_M = 200.0
+MIN_STORE_HEIGHT_M = 5.0
+MAX_STORE_HEIGHT_M = 200.0
+
+MIN_SHELF_WIDTH_M = 0.5
+MAX_SHELF_WIDTH_M = 50.0
+MIN_SHELF_HEIGHT_M = 0.5
+MAX_SHELF_HEIGHT_M = 50.0
+MIN_SHELF_NUMBER = 1
+MAX_SHELF_NUMBER = 9999
+ALLOW_SHELF_OVERLAP = False
+
+SHELF_SHAPE_RECTANGLE = "rectangle"
+SHELF_SHAPE_CIRCLE = "circle"
+SHELF_SHAPE_TRIANGLE = "triangle"
+SHELF_SHAPE_CAPSULE = "capsule"
+VALID_SHELF_SHAPES = (
+    SHELF_SHAPE_RECTANGLE,
+    SHELF_SHAPE_CIRCLE,
+    SHELF_SHAPE_TRIANGLE,
+    SHELF_SHAPE_CAPSULE,
+)
+DEFAULT_SHELF_SHAPE = SHELF_SHAPE_RECTANGLE
+
+VALID_SHELF_ROTATIONS = (0, 90, 180, 270)
+DEFAULT_SHELF_ROTATION = 0
+
+SHELF_TYPE_STANDARD = "standard"
+SHELF_TYPE_ISLAND_FRIDGE = "island_fridge"
+SHELF_TYPE_WALL_COOLER = "wall_cooler"
+VALID_SHELF_TYPES = (
+    SHELF_TYPE_STANDARD,
+    SHELF_TYPE_ISLAND_FRIDGE,
+    SHELF_TYPE_WALL_COOLER,
+)
+DEFAULT_SHELF_TYPE = SHELF_TYPE_STANDARD
+
+# Expiry-safe palette strictly excluding yellow/amber/orange/red alert hues.
+SHELF_COLOR_EMERALD = "emerald"
+SHELF_COLOR_SKY = "sky"
+SHELF_COLOR_TEAL = "teal"
+SHELF_COLOR_INDIGO = "indigo"
+SHELF_COLOR_VIOLET = "violet"
+SHELF_COLOR_SLATE = "slate"
+VALID_SHELF_COLORS = (
+    SHELF_COLOR_EMERALD,
+    SHELF_COLOR_SKY,
+    SHELF_COLOR_TEAL,
+    SHELF_COLOR_INDIGO,
+    SHELF_COLOR_VIOLET,
+    SHELF_COLOR_SLATE,
+)
+DEFAULT_SHELF_COLOR = SHELF_COLOR_EMERALD
+SHELF_COLOR_PALETTE = (
+    {"name": SHELF_COLOR_EMERALD, "label": "Emerald", "hex": "#10b981"},
+    {"name": SHELF_COLOR_SKY, "label": "Sky", "hex": "#0ea5e9"},
+    {"name": SHELF_COLOR_TEAL, "label": "Teal", "hex": "#14b8a6"},
+    {"name": SHELF_COLOR_INDIGO, "label": "Indigo", "hex": "#6366f1"},
+    {"name": SHELF_COLOR_VIOLET, "label": "Violet", "hex": "#8b5cf6"},
+    {"name": SHELF_COLOR_SLATE, "label": "Slate", "hex": "#64748b"},
+)
+
+SHELF_ICON_BOX = "box"
+SHELF_ICON_SNOWFLAKE = "snowflake"
+SHELF_ICON_CUP = "cup"
+SHELF_ICON_BREAD = "bread"
+SHELF_ICON_BOTTLE = "bottle"
+SHELF_ICON_TAG = "tag"
+VALID_SHELF_ICONS = (
+    SHELF_ICON_BOX,
+    SHELF_ICON_SNOWFLAKE,
+    SHELF_ICON_CUP,
+    SHELF_ICON_BREAD,
+    SHELF_ICON_BOTTLE,
+    SHELF_ICON_TAG,
+)
+DEFAULT_SHELF_ICON = SHELF_ICON_BOX
+
+FIXTURE_TYPE_SWING_DOOR = "swing_door"
+FIXTURE_TYPE_SLIDING_DOOR = "sliding_door"
+FIXTURE_TYPE_FIRE_EXIT = "fire_exit"
+FIXTURE_TYPE_CHECKOUT = "checkout"
+FIXTURE_TYPE_STORAGE_ZONE = "storage_zone"
+VALID_FIXTURE_TYPES = (
+    FIXTURE_TYPE_SWING_DOOR,
+    FIXTURE_TYPE_SLIDING_DOOR,
+    FIXTURE_TYPE_FIRE_EXIT,
+    FIXTURE_TYPE_CHECKOUT,
+    FIXTURE_TYPE_STORAGE_ZONE,
+)
+OPEN_SIDE_LEFT = "left"
+OPEN_SIDE_RIGHT = "right"
+OPEN_SIDE_NONE = "none"
+VALID_FIXTURE_OPEN_SIDES = (OPEN_SIDE_LEFT, OPEN_SIDE_RIGHT, OPEN_SIDE_NONE)
+DEFAULT_FIXTURE_OPEN_SIDE = OPEN_SIDE_LEFT
+
+MIN_FIXTURE_WIDTH_M = 0.5
+MAX_FIXTURE_WIDTH_M = 50.0
+MIN_FIXTURE_HEIGHT_M = 0.5
+MAX_FIXTURE_HEIGHT_M = 50.0
+
+DEFAULT_AISLE_GAP_M = 1.5
+MIN_AISLE_GAP_M = 0.5
+MAX_AISLE_GAP_M = 10.0
+
+MAX_TEMPLATES_PER_USER = 50
+
+MIN_PRODUCT_POS = 0.0
+MAX_PRODUCT_POS = 1.0
+DEFAULT_PRODUCT_POS_X = 0.5
+DEFAULT_PRODUCT_POS_Y = 0.5
+PRODUCT_FRONT_ROW_THRESHOLD = 0.5
+
+DATE_FORMAT = "%Y-%m-%d"
+ISO_DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
+EXPIRY_WARNING_DAYS = 7
+
+MIN_BARCODE_LENGTH = 8
+MAX_BARCODE_LENGTH = 14
+BARCODE_PATTERN = r"^\d+$"
+
+MIN_TEXT_LENGTH = 1
+MAX_ID_LENGTH = 64
+MAX_NAME_LENGTH = 100
+MAX_LOCATION_LENGTH = 150
+MAX_LABEL_LENGTH = 50
+MIN_USERNAME_LENGTH = 3
+MAX_USERNAME_LENGTH = 50
+USERNAME_PATTERN = r"^[a-zA-Z0-9_.-]+$"
+MAX_HASH_LENGTH = 255
+
+ROLE_MANAGER = "manager"
+ROLE_ADMIN = "admin"
+VALID_USER_ROLES = (ROLE_MANAGER, ROLE_ADMIN)
+
+ERR_REQUIRED_TEXT = "{field} cannot be empty."
+ERR_INVALID_TYPE = "{field} must be a {expected}."
+ERR_TEXT_LENGTH = "{field} length must be between {min_len} and {max_len}."
+ERR_NUMBER_RANGE = "{field} must be between {min_val} and {max_val}."
+ERR_INVALID_DATE = "Date '{value}' must match YYYY-MM-DD."
+ERR_INVALID_BARCODE = "Barcode '{value}' must contain 8 to 14 digits."
+ERR_INVALID_USERNAME = "Username '{value}' contains unsupported characters."
+ERR_INVALID_ROLE = "Role '{value}' is not supported."
+ERR_INVALID_SHELF_SHAPE = "Shelf shape '{value}' is not supported."
+ERR_INVALID_SHELF_ROTATION = "Shelf rotation '{value}' must be 0, 90, 180, or 270."
+ERR_INVALID_SHELF_TYPE = "Shelf type '{value}' is not supported."
+ERR_INVALID_SHELF_COLOR = "Shelf color '{value}' is not supported."
+ERR_INVALID_SHELF_ICON = "Shelf icon '{value}' is not supported."
+ERR_INVALID_FIXTURE_TYPE = "Fixture type '{value}' is not supported."
+ERR_INVALID_FIXTURE_OPEN_SIDE = "Fixture open side '{value}' is not supported."
+ERR_INVALID_MIGRATION_FILE = "Migration filename '{filename}' must match NNN_name.sql."
+ERR_DUPLICATE_MIGRATION_VERSION = "Duplicate migration version {version}."
+ERR_MIGRATION_CHECKSUM = "Checksum mismatch for applied migration '{filename}'."
+ERR_INVALID_MIGRATION_NAME = "Migration name must contain alphanumeric characters."
+ERR_INVALID_GRID_STEP = "Grid step must be greater than zero."
+ERR_SHELF_OUT_OF_BOUNDS = "Shelf {shelf_number} exceeds store boundaries."
+ERR_SHELF_OVERLAP = "Shelf {shelf_number} overlaps another shelf."
+ERR_DUPLICATE_SHELF = "Shelf {shelf_number} already exists in store."
+ERR_DUPLICATE_BARCODE = "Barcode '{barcode}' already exists in store."
+ERR_SHELF_MISMATCH = "Product shelf number {product_shelf} does not match shelf {shelf_number}."
+ERR_SHELF_NOT_EMPTY = "Remove products before deleting shelf {shelf_number}."
+ERR_STORE_TOO_SMALL = "Store size cannot exclude existing shelf {shelf_number}."
+ERR_STORE_TOO_SMALL_FIXTURE = "Store size cannot exclude existing fixture '{fixture_id}'."
+ERR_FIXTURE_OUT_OF_BOUNDS = "Fixture '{fixture_id}' exceeds store boundaries."
+ERR_DUPLICATE_FIXTURE = "Fixture '{fixture_id}' already exists in store."
+ERR_FIXTURE_OVERLAP = "Fixture '{fixture_id}' overlaps another solid fixture."
+ERR_FIXTURE_SHELF_OVERLAP = "Fixture conflicts with shelf {shelf_number}."
+ERR_SHELF_FIXTURE_OVERLAP = "Shelf {shelf_number} overlaps solid fixture ({fixture_type})."
+ERR_SHELF_FIRE_EXIT_CLEARANCE = "Shelf {shelf_number} blocks fire exit swing clearance."
+ERR_DOOR_CLEARANCE_WARNING = "Shelf {shelf_number} overlaps swing clearance of door '{door_label}'."
+ERR_DUPLICATE_BATCH_SHELF = "Duplicate shelf number {shelf_number} in batch layout."
+ERR_DUPLICATE_TEMPLATE = "Template '{name}' already exists."
+ERR_TEMPLATE_LIMIT_REACHED = "Template limit of {limit} reached."
+ERR_ITEM_NOT_FOUND = "{item} '{identifier}' was not found."
+
+API_V1_PREFIX = "/api/v1"
+APP_VERSION = "0.2.0"
+DEFAULT_APP_NAME = "supermarket-catalog-api"
+ENV_PRODUCTION = "production"
+ENV_DEVELOPMENT = "development"
+
+HEADER_AUTHORIZATION = "Authorization"
+HEADER_DEMO_SESSION = "X-Demo-Session"
+HEADER_CF_CONNECTING_IP = "CF-Connecting-IP"
+HEADER_FORWARDED_FOR = "X-Forwarded-For"
+HEADER_WWW_AUTHENTICATE = "WWW-Authenticate"
+HEADER_RETRY_AFTER = "Retry-After"
+HTTP_METHOD_OPTIONS = "OPTIONS"
+AUTH_SCHEME_BEARER = "Bearer"
+TOKEN_TYPE_BEARER = "bearer"
+UNKNOWN_CLIENT_IP = "unknown"
+CORS_ALLOW_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+CORS_ALLOW_HEADERS = ("Content-Type", HEADER_AUTHORIZATION, HEADER_DEMO_SESSION)
+
+JWT_ALGORITHM = "HS256"
+MIN_JWT_SECRET_LENGTH = 32
+DEFAULT_JWT_EXPIRE_MINUTES = 1440
+DEV_FALLBACK_JWT_SECRET = "dev-only-insecure-secret-change-in-production-32bytes"
+
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_BYTES = 72
+BCRYPT_ROUNDS = 12
+
+DEMO_MAX_EDITS = 25
+DEMO_TTL_SECONDS = 7200
+DEMO_MAX_ACTIVE_SESSIONS = 200
+DEMO_TOKEN_BYTES = 24
+DEMO_CLEANUP_INTERVAL_SECONDS = 300
+
+RATE_LIMIT_GENERAL_MAX = 120
+RATE_LIMIT_GENERAL_WINDOW_S = 60
+RATE_LIMIT_DEMO_CREATE_MAX = 5
+RATE_LIMIT_DEMO_CREATE_WINDOW_S = 300
+RATE_LIMIT_AUTH_LOGIN_MAX = 15
+RATE_LIMIT_AUTH_LOGIN_WINDOW_S = 60
+RATE_LIMIT_MAX_TRACKED_KEYS = 10_000
+RATE_LIMIT_STALE_SECONDS = 3600
+RATE_LIMIT_BUCKET_GENERAL = "general"
+RATE_LIMIT_BUCKET_DEMO_CREATE = "demo_create"
+RATE_LIMIT_BUCKET_AUTH_LOGIN = "auth_login"
+
+SQLITE_BUSY_TIMEOUT_MS = 5000
+SQLITE_MEMORY_PATH = ":memory:"
+DEFAULT_SQLITE_DB_PATH = "data/supermarket.db"
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5500",
+    "http://127.0.0.1:5500",
+)
+
+LOG_FORMAT = "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+LOG_MAX_BYTES = 5_242_880
+LOG_BACKUP_COUNT = 3
+DEFAULT_LOG_LEVEL = "INFO"
+
+ERR_CODE_VALIDATION = "validation_error"
+ERR_CODE_BOUNDARY = "boundary_error"
+ERR_CODE_CONFLICT = "conflict_error"
+ERR_CODE_NOT_FOUND = "not_found"
+ERR_CODE_UNAUTHORIZED = "unauthorized"
+ERR_CODE_FORBIDDEN = "forbidden"
+ERR_CODE_DEMO_EXPIRED = "demo_session_expired"
+ERR_CODE_DEMO_LIMIT = "demo_limit_reached"
+ERR_CODE_DEMO_CAPACITY = "demo_capacity_reached"
+ERR_CODE_RATE_LIMIT = "rate_limit_exceeded"
+ERR_CODE_HTTP = "http_error"
+ERR_CODE_INTERNAL = "internal_error"
+
+ERR_INVALID_PASSWORD = "Password must be 8 to 72 UTF-8 bytes."
+ERR_INVALID_CREDENTIALS = "Invalid username or password."
+ERR_UNAUTHORIZED = "Authentication credentials are required."
+ERR_TOKEN_EXPIRED = "Authentication token has expired."
+ERR_INVALID_TOKEN = "Authentication token is invalid."
+ERR_FORBIDDEN = "You do not have permission for this action."
+ERR_DUPLICATE_USERNAME = "Username '{username}' already exists."
+ERR_DEMO_EXPIRED = "Demo session has expired or was not found."
+ERR_DEMO_LIMIT_REACHED = "Demo edit limit reached. Sign in or start a new demo."
+ERR_DEMO_CAPACITY_REACHED = "Server demo capacity is full. Please try again later."
+ERR_RATE_LIMIT_EXCEEDED = "Too many requests. Please slow down and try again."
+ERR_EMPTY_UPDATE = "At least one field must be provided for update."
+ERR_MISSING_JWT_SECRET = "JWT_SECRET must be at least 32 characters in production."
+ERR_INVALID_CORS_ORIGIN = "CORS_ALLOWED_ORIGINS cannot use wildcard '*' or invalid origins in production."
+ERR_MISSING_SEED_PASSWORD = "SEED_MANAGER_PASSWORD must be configured before seeding."
+ERR_VALIDATION_FAILED = "Request validation failed."
+ERR_INTERNAL_SERVER = "An unexpected server error occurred."
+
+
+===== FILE: backend/app/main.py =====
+"""FastAPI application entrypoint and factory."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.constants import (
+    APP_VERSION,
+    CORS_ALLOW_HEADERS,
+    CORS_ALLOW_METHODS,
+    DEMO_CLEANUP_INTERVAL_SECONDS,
+)
+from app.error_handlers import register_error_handlers
+from app.logger import configure_logging, get_logger
+from app.rate_limiter import InMemoryRateLimiter
+from app.routes.auth import router as auth_router
+from app.routes.demo import router as demo_router
+from app.routes.stores import router as stores_router
+from app.routes.system import router as system_router
+from app.routes.templates import router as templates_router
+from app.services.store_service import StoreLockRegistry
+from app.settings import Settings, get_settings
+from app.storage.database import DatabaseManager
+from app.storage.demo_store import DemoSessionManager
+
+
+async def _demo_cleanup_loop(demo_manager: DemoSessionManager, logger: logging.Logger) -> None:
+    while True:
+        await asyncio.sleep(DEMO_CLEANUP_INTERVAL_SECONDS)
+        try:
+            removed = await demo_manager.cleanup_expired()
+            if removed > 0:
+                logger.info("Cleaned up %d expired demo sessions from RAM.", removed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Demo cleanup iteration failed.")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build configured FastAPI application."""
+    resolved_settings = get_settings() if settings is None else settings
+    configure_logging(resolved_settings)
+    logger = get_logger(__name__)
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        db_manager = DatabaseManager(resolved_settings.sqlite_db_path)
+        await db_manager.initialize()
+        demo_manager = DemoSessionManager(
+            max_sessions=resolved_settings.demo_max_active_sessions,
+            max_edits=resolved_settings.demo_max_edits,
+            ttl_seconds=resolved_settings.demo_ttl_seconds,
+        )
+        application.state.settings = resolved_settings
+        application.state.db = db_manager
+        application.state.demo_manager = demo_manager
+        application.state.rate_limiter = InMemoryRateLimiter()
+        application.state.store_locks = StoreLockRegistry()
+        cleanup_task = asyncio.create_task(_demo_cleanup_loop(demo_manager, logger))
+        logger.info("Server initialized with SQLite DB at %s", resolved_settings.sqlite_db_path)
+        try:
+            yield
+        finally:
+            cleanup_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await cleanup_task
+            await db_manager.close()
+            logger.info("Server shutdown complete.")
+
+    application = FastAPI(
+        title=resolved_settings.app_name,
+        version=APP_VERSION,
+        debug=False,
+        lifespan=lifespan,
+    )
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(resolved_settings.cors_allowed_origins),
+        allow_credentials=False,
+        allow_methods=list(CORS_ALLOW_METHODS),
+        allow_headers=list(CORS_ALLOW_HEADERS),
+    )
+
+    register_error_handlers(application)
+    application.include_router(system_router)
+    application.include_router(auth_router)
+    application.include_router(demo_router)
+    application.include_router(stores_router)
+    application.include_router(templates_router)
+
+    return application
+
+
+app = create_app()
+
+
+===== FILE: backend/app/security.py =====
+"""Password hashing and JWT helpers."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import bcrypt
+import jwt
+
+from app.constants import (
+    BCRYPT_ROUNDS,
+    ERR_INVALID_PASSWORD,
+    ERR_INVALID_TOKEN,
+    ERR_TOKEN_EXPIRED,
+    JWT_ALGORITHM,
+    MAX_PASSWORD_BYTES,
+    MIN_PASSWORD_LENGTH,
+)
+from app.exceptions import AuthenticationError, ValidationError
+from app.settings import Settings
+
+
+@dataclass(frozen=True)
+class TokenClaims:
+    """Decoded JWT identity claims."""
+
+    user_id: str
+    username: str
+    role: str
+
+
+def validate_raw_password(password: object) -> str:
+    """Validate password length and encoding."""
+    if not isinstance(password, str):
+        raise ValidationError(ERR_INVALID_PASSWORD)
+    encoded_len = len(password.encode("utf-8"))
+    if not (MIN_PASSWORD_LENGTH <= len(password) and encoded_len <= MAX_PASSWORD_BYTES):
+        raise ValidationError(ERR_INVALID_PASSWORD)
+    return password
+
+
+def hash_password(password: str) -> str:
+    """Hash password with bcrypt salt."""
+    validated = validate_raw_password(password)
+    salt = bcrypt.gensalt(rounds=BCRYPT_ROUNDS)
+    return bcrypt.hashpw(validated.encode("utf-8"), salt).decode("utf-8")
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verify plaintext password against hash."""
+    if not plain_password or not hashed_password:
+        return False
+    if len(plain_password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        return False
+    try:
+        return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+    except ValueError:
+        return False
+
+
+def create_access_token(claims: TokenClaims, settings: Settings) -> str:
+    """Sign JWT access token."""
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(minutes=settings.jwt_expire_minutes)
+    payload = {
+        "sub": claims.user_id,
+        "username": claims.username,
+        "role": claims.role,
+        "iat": int(now.timestamp()),
+        "exp": int(expires_at.timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=JWT_ALGORITHM)
+
+
+def decode_access_token(token: str, settings: Settings) -> TokenClaims:
+    """Verify and decode JWT token."""
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[JWT_ALGORITHM])
+    except jwt.ExpiredSignatureError as err:
+        raise AuthenticationError(ERR_TOKEN_EXPIRED) from err
+    except jwt.InvalidTokenError as err:
+        raise AuthenticationError(ERR_INVALID_TOKEN) from err
+
+    user_id = payload.get("sub")
+    username = payload.get("username")
+    role = payload.get("role")
+    if not all(isinstance(val, str) and val for val in (user_id, username, role)):
+        raise AuthenticationError(ERR_INVALID_TOKEN)
+
+    return TokenClaims(user_id=str(user_id), username=str(username), role=str(role))
+
+
+===== FILE: backend/app/dependencies.py =====
+"""FastAPI dependency injection providers."""
+
+from __future__ import annotations
+
+import ipaddress
+from typing import Annotated
+
+from fastapi import Depends, Header, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from app.constants import (
+    ERR_FORBIDDEN,
+    ERR_INVALID_TOKEN,
+    ERR_UNAUTHORIZED,
+    HEADER_AUTHORIZATION,
+    HEADER_CF_CONNECTING_IP,
+    HEADER_DEMO_SESSION,
+    HEADER_FORWARDED_FOR,
+    HTTP_METHOD_OPTIONS,
+    RATE_LIMIT_AUTH_LOGIN_MAX,
+    RATE_LIMIT_AUTH_LOGIN_WINDOW_S,
+    RATE_LIMIT_BUCKET_AUTH_LOGIN,
+    RATE_LIMIT_BUCKET_DEMO_CREATE,
+    RATE_LIMIT_BUCKET_GENERAL,
+    RATE_LIMIT_DEMO_CREATE_MAX,
+    RATE_LIMIT_DEMO_CREATE_WINDOW_S,
+    RATE_LIMIT_GENERAL_MAX,
+    RATE_LIMIT_GENERAL_WINDOW_S,
+    UNKNOWN_CLIENT_IP,
+    VALID_USER_ROLES,
+)
+from app.exceptions import AuthenticationError, AuthorizationError
+from app.models.user import User
+from app.rate_limiter import InMemoryRateLimiter, RateLimitRule
+from app.security import decode_access_token
+from app.services.auth_service import AuthService
+from app.services.store_service import ActorContext, StoreLockRegistry, StoreService
+from app.services.template_service import TemplateService
+from app.settings import Settings
+from app.storage.database import DatabaseManager
+from app.storage.demo_store import DemoSessionManager
+from app.storage.store_repository import StoreRepository
+from app.storage.template_repository import TemplateRepository
+from app.storage.user_repository import UserRepository
+
+_bearer_scheme = HTTPBearer(auto_error=False)
+
+_GENERAL_LIMIT_RULE = RateLimitRule(
+    bucket=RATE_LIMIT_BUCKET_GENERAL,
+    max_requests=RATE_LIMIT_GENERAL_MAX,
+    window_seconds=RATE_LIMIT_GENERAL_WINDOW_S,
+)
+_DEMO_CREATE_LIMIT_RULE = RateLimitRule(
+    bucket=RATE_LIMIT_BUCKET_DEMO_CREATE,
+    max_requests=RATE_LIMIT_DEMO_CREATE_MAX,
+    window_seconds=RATE_LIMIT_DEMO_CREATE_WINDOW_S,
+)
+_AUTH_LOGIN_LIMIT_RULE = RateLimitRule(
+    bucket=RATE_LIMIT_BUCKET_AUTH_LOGIN,
+    max_requests=RATE_LIMIT_AUTH_LOGIN_MAX,
+    window_seconds=RATE_LIMIT_AUTH_LOGIN_WINDOW_S,
+)
+
+
+def get_app_settings(request: Request) -> Settings:
+    """Provide runtime settings from app state."""
+    return request.app.state.settings  # type: ignore[no-any-return]
+
+
+def get_db_manager(request: Request) -> DatabaseManager:
+    """Provide async database manager."""
+    return request.app.state.db  # type: ignore[no-any-return]
+
+
+def get_user_repository(
+    db: Annotated[DatabaseManager, Depends(get_db_manager)],
+) -> UserRepository:
+    """Provide user repository dependency."""
+    return UserRepository(db)
+
+
+def get_store_repository(
+    db: Annotated[DatabaseManager, Depends(get_db_manager)],
+) -> StoreRepository:
+    """Provide store repository dependency."""
+    return StoreRepository(db)
+
+
+def get_template_repository(
+    db: Annotated[DatabaseManager, Depends(get_db_manager)],
+) -> TemplateRepository:
+    """Provide template repository dependency."""
+    return TemplateRepository(db)
+
+
+def get_demo_manager(request: Request) -> DemoSessionManager:
+    """Provide RAM demo session manager."""
+    return request.app.state.demo_manager  # type: ignore[no-any-return]
+
+
+def get_rate_limiter(request: Request) -> InMemoryRateLimiter:
+    """Provide IP rate limiter."""
+    return request.app.state.rate_limiter  # type: ignore[no-any-return]
+
+
+def get_store_locks(request: Request) -> StoreLockRegistry:
+    """Provide per-owner write lock registry."""
+    return request.app.state.store_locks  # type: ignore[no-any-return]
+
+
+def get_auth_service(
+    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> AuthService:
+    """Provide authentication service dependency."""
+    return AuthService(user_repo=user_repo, settings=settings)
+
+
+def get_store_service(
+    store_repo: Annotated[StoreRepository, Depends(get_store_repository)],
+    demo_manager: Annotated[DemoSessionManager, Depends(get_demo_manager)],
+    store_locks: Annotated[StoreLockRegistry, Depends(get_store_locks)],
+) -> StoreService:
+    """Provide store service dependency."""
+    return StoreService(
+        store_repo=store_repo,
+        demo_manager=demo_manager,
+        store_locks=store_locks,
+    )
+
+
+def get_template_service(
+    template_repo: Annotated[TemplateRepository, Depends(get_template_repository)],
+    demo_manager: Annotated[DemoSessionManager, Depends(get_demo_manager)],
+    store_locks: Annotated[StoreLockRegistry, Depends(get_store_locks)],
+) -> TemplateService:
+    """Provide template service dependency."""
+    return TemplateService(
+        template_repo=template_repo,
+        demo_manager=demo_manager,
+        store_locks=store_locks,
+    )
+
+
+def _parse_valid_ip(raw_value: str) -> str | None:
+    cleaned = raw_value.strip()
+    if not cleaned:
+        return None
+    try:
+        return str(ipaddress.ip_address(cleaned))
+    except ValueError:
+        return None
+
+
+def _extract_client_ip(request: Request, settings: Settings) -> str:
+    if settings.trust_proxy_headers:
+        cf_ip = _parse_valid_ip(request.headers.get(HEADER_CF_CONNECTING_IP, ""))
+        if cf_ip is not None:
+            return cf_ip
+        forwarded = request.headers.get(HEADER_FORWARDED_FOR, "").strip()
+        if forwarded:
+            first_ip = _parse_valid_ip(forwarded.split(",")[0])
+            if first_ip is not None:
+                return first_ip
+    return UNKNOWN_CLIENT_IP if request.client is None else request.client.host
+
+
+async def _enforce_rate_limit(
+    request: Request,
+    limiter: InMemoryRateLimiter,
+    settings: Settings,
+    rule: RateLimitRule,
+) -> None:
+    if request.method.upper() == HTTP_METHOD_OPTIONS:
+        return
+    await limiter.check(_extract_client_ip(request, settings), rule)
+
+
+async def check_general_rate_limit(
+    request: Request,
+    limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """Enforce general per-IP rate limit."""
+    await _enforce_rate_limit(request, limiter, settings, _GENERAL_LIMIT_RULE)
+
+
+async def check_demo_create_rate_limit(
+    request: Request,
+    limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """Enforce strict demo creation rate limit."""
+    await _enforce_rate_limit(request, limiter, settings, _DEMO_CREATE_LIMIT_RULE)
+
+
+async def check_login_rate_limit(
+    request: Request,
+    limiter: Annotated[InMemoryRateLimiter, Depends(get_rate_limiter)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> None:
+    """Enforce login brute-force rate limit."""
+    await _enforce_rate_limit(request, limiter, settings, _AUTH_LOGIN_LIMIT_RULE)
+
+
+async def get_current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> User:
+    """Validate Bearer JWT and load user."""
+    if credentials is None or not credentials.credentials:
+        raise AuthenticationError(ERR_UNAUTHORIZED)
+
+    claims = decode_access_token(credentials.credentials, settings)
+    spec = await user_repo.get_spec_by_id(claims.user_id)
+    if spec is None:
+        raise AuthenticationError(ERR_UNAUTHORIZED)
+    if spec.role not in VALID_USER_ROLES:
+        raise AuthorizationError(ERR_FORBIDDEN)
+    return User(spec)
+
+
+async def get_current_actor(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
+    demo_manager: Annotated[DemoSessionManager, Depends(get_demo_manager)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    x_demo_session: Annotated[str | None, Header(alias=HEADER_DEMO_SESSION)] = None,
+) -> ActorContext:
+    """Resolve authenticated manager or demo session."""
+    has_auth_header = request.headers.get(HEADER_AUTHORIZATION) is not None
+    if has_auth_header:
+        if credentials is None or not credentials.credentials:
+            raise AuthenticationError(ERR_INVALID_TOKEN)
+        user = await get_current_user(credentials, user_repo, settings)
+        return ActorContext(is_demo=False, user=user)
+
+    if x_demo_session is not None and x_demo_session.strip():
+        token = x_demo_session.strip()
+        await demo_manager.get_session(token)
+        return ActorContext(is_demo=True, demo_session_id=token)
+
+    raise AuthenticationError(ERR_UNAUTHORIZED)
+
+
+def require_demo_session_id(
+    x_demo_session: Annotated[str | None, Header(alias=HEADER_DEMO_SESSION)] = None,
+) -> str:
+    """Validate non-empty demo session header."""
+    if x_demo_session is None or not x_demo_session.strip():
+        raise AuthenticationError(ERR_UNAUTHORIZED)
+    return x_demo_session.strip()
+
+
+===== FILE: .env.example =====
+# Environment variables template.
+#
+# This file is copied into each project by `reta init`. After that, run
+# `reta init-env` to generate the real `.env` file (never committed).
+# This file stays in git so the team knows which variables are required.
+#
+# Special value markers (resolved by `reta init-env`):
+#   GENERATE_SECRET  → 64-character random hex (crypto/rand)
+#   AUTO_HASH        → bcrypt hash of a password prompted at runtime
+#   (empty)          → value prompted interactively
+#
+# ---------------------------------------------------------------------------
+
+# Application
+APP_NAME=supermarket-catalog-api
+APP_ENV=development
+APP_DEBUG=true
+LOG_LEVEL=INFO
+LOG_FILE_PATH=logs/backend.log
+
+# Database (SQLite)
+SQLITE_DB_PATH=data/supermarket.db
+
+# CORS (comma-separated frontend origins without trailing slashes; add https://<app>.vercel.app in production)
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,http://localhost:5500,http://127.0.0.1:5500
+# Set true behind Cloudflare Tunnel / reverse proxy so CF-Connecting-IP and X-Forwarded-For are honored
+TRUST_PROXY_HEADERS=false
+FORWARDED_ALLOW_IPS=127.0.0.1,::1,172.16.0.0/12
+
+# JWT
+JWT_SECRET=GENERATE_SECRET
+JWT_EXPIRE_MINUTES=1440
+
+# Demo Session Limits
+DEMO_MAX_EDITS=25
+DEMO_TTL_SECONDS=7200
+DEMO_MAX_ACTIVE_SESSIONS=200
+
+# Seeded Manager Account (used by `python -m app.seed` and auto-seeded on Docker boot if password is set)
+SEED_MANAGER_USERNAME=manager_eray
+SEED_MANAGER_PASSWORD=
+SEED_MANAGER_ROLE=manager
+
+# Docker Compose
+COMPOSE_PROJECT_NAME=supermarket-catalog
+API_BIND_HOST=127.0.0.1
+API_PORT=8000
+
+===== FILE: docker-compose.yml =====
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: supermarket-catalog-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SQLITE_DB_PATH: /app/data/supermarket.db
+      LOG_FILE_PATH: /app/logs/backend.log
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,172.16.0.0/12}
+    ports:
+      - "${API_BIND_HOST:-127.0.0.1}:${API_PORT:-8000}:8000"
+    volumes:
+      - supermarket_data:/app/data
+      - supermarket_logs:/app/logs
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  supermarket_data:
+  supermarket_logs:
+
+===== FILE: Makefile =====
+# ===RETA*===
+# DO NOT EDIT THIS BLOCK — managed by reta (update with: reta init --update).
+#
+# Rules & usage:
+#   - Help target:        Do NOT define `help:` — `base.mk` generates a combined `help` for all targets.
+#   - Base overrides:     Override any base target (e.g. `clean`, `up`, `check`, `test`) below `# ===========`.
+#   - Section heading:    `# === Section Name ===` (shown as a bold yellow header).
+#   - Documented target:  `name:  ## Short description` (targets without `##` run normally, but stay hidden from `make help`).
+#   - Next-step hints:    Place `# Next 1: <cmd>  <desc>` (or `# Next: ...`) directly above a target and
+#                         end its recipe with `@$(NEXT)`. Respects `RETA_HINTS=off` and `reta config hints off`.
+
+_RETA_HOME := $(subst \,/,$(if $(HOME),$(HOME),$(USERPROFILE)))
+RETA_BASE := $(_RETA_HOME)/.reta/lib/base.mk
+ifeq ($(wildcard $(RETA_BASE)),)
+$(info [reta] reta toolkit is not installed.)
+$(info Install: $(if $(filter Windows_NT,$(OS)),irm https://raw.githubusercontent.com/eraygdev/reta-toolkit/main/scripts/install.ps1 | iex,curl -fsSL https://raw.githubusercontent.com/eraygdev/reta-toolkit/main/scripts/install.sh | sh))
+$(error $(RETA_BASE) missing)
+endif
+include $(RETA_BASE)
+
+# Inherited base targets (from ~/.reta/lib/base.mk):
+#   help           Show all targets (base + project)                                 -> make help (default)
+#   help-base      Show only base targets                                            -> make help-base
+#   help-project   Show only project-specific targets                                -> make help-project
+#   up             Start the stack                                                   -> docker compose up -d
+#   down           Stop the stack                                                    -> docker compose down
+#   restart        Restart services                                                  -> docker compose restart
+#   rebuild        Rebuild and restart (force-recreate)                              -> docker compose up -d --build --force-recreate
+#   ps             Show service status                                               -> docker compose ps
+#   sh             Open shell in a container (make sh SERVICE=api)                   -> docker compose exec $(SERVICE) sh
+#   logs           Stream logs (this terminal)                                       -> docker compose logs -f --tail 50
+#   logs-all       Stream logs from all services (no prefix)                         -> docker compose logs --no-log-prefix -f --tail 50
+#   logs-t         Stream logs in a new terminal tab                                 -> open terminal tab running docker compose logs -f --tail 50
+#   logs-errors    Stream only errors (live filter)                                  -> docker compose logs -f --tail 0 | grep -iE "error|fatal|exception|traceback"
+#   logs-warn      Stream only warnings (live filter)                                -> docker compose logs -f --tail 0 | grep -iE "warn"
+#   clean          Remove Python caches                                              -> delete __pycache__, *.pyc, .pytest_cache, coverage
+#   clean-docker   Safe docker prune (volumes preserved)                             -> docker builder prune -f && docker image prune -f && docker container prune -f
+#   export         Export source for AI context (DIR=$(DIR))                         -> reta export --dir $(DIR)
+#   clean-export   Remove old export and regenerate (DIR=$(DIR))                     -> reta export --dir $(DIR) --clean
+#   export-c       Export source and copy export file to clipboard (DIR=$(DIR))      -> reta export --dir $(DIR) && reta c export
+#   export-code    Export source code only, excluding tests and README (DIR=$(DIR))  -> reta export --dir $(DIR) --code
+#   export-code-c  Export source code only and copy to clipboard (DIR=$(DIR))        -> reta export --dir $(DIR) --code && reta c export
+#   clean-exports  Delete all files inside exports/ (with confirmation)              -> reta export --dir $(DIR) --clean-exports
+#   git-sync       Fetch, rebase, delete gone branches                               -> git fetch --prune && git pull --rebase (deletes gone branches)
+#   git-status     Short git status                                                  -> git status -sb
+#   check-secrets  Scan repo for tracked .env files and leaked secrets               -> reta check-secrets
+#   check          Run linters (ruff, mypy) and test suite                           -> check.sh (ruff, mypy, $(TEST_CMD))
+#   test           Run test suite (uses TEST_CMD)                                    -> check.sh --test-only ($(TEST_CMD))
+# ===========
+
+# ===========================================================================
+# Project Targets
+#
+# Quality & Test Runner (~/.reta/lib/check.sh):
+#   - `make check`:       runs linters (ruff, mypy) + $(TEST_CMD).
+#   - `make test`:        runs $(TEST_CMD) only.
+#   - Execution:          auto-detects host (.venv/PATH) or active Docker containers.
+#   - TEST_CMD:           test runner command (default: bash tests/run.sh, fallback: pytest).
+#   - SERVICE:            optional Compose service filter (auto-detects if unset).
+#
+# Test Suite Helper (~/.reta/lib/test.sh):
+#   - Source in bash tests for assertions (assert_eq, assert_contains), run_test, and report:
+#       source "$HOME/.reta/lib/test.sh"
+#       run_test "unit" pytest
+#       report
+# ===========================================================================
+
+VENV_DIR ?= .venv
+PYTHON ?= $(if $(filter Windows_NT,$(OS)),python,python3)
+VENV_BIN := $(if $(filter Windows_NT,$(OS)),$(VENV_DIR)/Scripts,$(VENV_DIR)/bin)
+VENV_PIP := $(VENV_BIN)/pip
+VENV_PYTHON := $(VENV_BIN)/python
+VENV_EXE := $(if $(filter Windows_NT,$(OS)),$(VENV_BIN)/python.exe,$(VENV_BIN)/python)
+RUN_PYTHON := $(if $(wildcard $(VENV_EXE)),$(VENV_EXE),$(PYTHON))
+TEST_CMD ?= $(RUN_PYTHON) -m pytest
+VENV_UVICORN := $(VENV_BIN)/uvicorn
+API_PORT ?= 8000
+WEB_PORT ?= 3000
+LOG_DIR ?= logs
+API_PID_FILE := $(LOG_DIR)/api.pid
+WEB_PID_FILE := $(LOG_DIR)/web.pid
+API_LOG_FILE := $(LOG_DIR)/api.log
+WEB_LOG_FILE := $(LOG_DIR)/web.log
+
+.PHONY: setup api web dev api-bg-up web-bg-up bg-up api-bg-down web-bg-down bg-down \
+	rebuild-api rebuild-web rebuild-a log-api log-web logs status seed \
+	migration new-migration test
+
+define stop_service
+	@stopped=0; \
+	if [ -f "$(2)" ]; then \
+		pid=$$(cat "$(2)" 2>/dev/null || true); \
+		if [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null; then \
+			pkill -TERM -P "$$pid" 2>/dev/null || true; \
+			kill -TERM "$$pid" 2>/dev/null || true; \
+			kill -CONT "$$pid" 2>/dev/null || true; \
+			sleep 0.5; \
+			if kill -0 "$$pid" 2>/dev/null; then \
+				pkill -KILL -P "$$pid" 2>/dev/null || true; \
+				kill -KILL "$$pid" 2>/dev/null || true; \
+			fi; \
+			stopped=1; \
+		fi; \
+		rm -f "$(2)"; \
+	fi; \
+	port_pids=""; \
+	if command -v lsof >/dev/null 2>&1; then \
+		port_pids=$$(lsof -ti tcp:$(1) -sTCP:LISTEN 2>/dev/null || true); \
+	elif command -v ss >/dev/null 2>&1; then \
+		port_pids=$$(ss -lptnH "sport = :$(1)" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | sort -u); \
+	fi; \
+	for ppid in $$port_pids; do \
+		if kill -0 "$$ppid" 2>/dev/null; then \
+			pkill -TERM -P "$$ppid" 2>/dev/null || true; \
+			kill -TERM "$$ppid" 2>/dev/null || true; \
+			kill -CONT "$$ppid" 2>/dev/null || true; \
+			stopped=1; \
+		fi; \
+	done; \
+	if [ -n "$$port_pids" ]; then \
+		sleep 0.5; \
+		for ppid in $$port_pids; do \
+			if kill -0 "$$ppid" 2>/dev/null; then \
+				pkill -KILL -P "$$ppid" 2>/dev/null || true; \
+				kill -KILL "$$ppid" 2>/dev/null || true; \
+			fi; \
+		done; \
+	fi; \
+	if [ "$(4)" != "quiet" ]; then \
+		if [ "$$stopped" = "1" ]; then \
+			echo "Stopped $(3) on port $(1)."; \
+		else \
+			echo "$(3) is not running on port $(1)."; \
+		fi; \
+	fi
+endef
+
+# === Setup ===
+
+# Next 1: make check  Run linters and unit tests
+setup:  ## Create .venv and install dev dependencies
+	@if [ ! -x "$(VENV_PIP)" ]; then \
+		echo "Creating virtual environment in $(VENV_DIR)..."; \
+		$(PYTHON) -m venv $(VENV_DIR); \
+	fi
+	@echo "Installing dependencies into $(VENV_DIR)..."
+	@$(VENV_PIP) install --upgrade pip
+	@$(VENV_PIP) install -r backend/requirements-dev.txt
+	@echo "Setup complete. Activate with: source $(VENV_DIR)/bin/activate"
+	@$(NEXT)
+
+# === Run (Foreground) ===
+
+api:  ## Run FastAPI backend with reload (cleans stale port/children on exit)
+	@if [ ! -x "$(VENV_UVICORN)" ]; then \
+		echo "Missing $(VENV_UVICORN). Run 'make setup' first."; \
+		exit 1; \
+	fi
+	$(call stop_service,$(API_PORT),$(API_PID_FILE),API,quiet)
+	@cleanup() { \
+		trap - INT TERM HUP EXIT; \
+		if [ -n "$$SERVER_PID" ] && kill -0 "$$SERVER_PID" 2>/dev/null; then \
+			pkill -TERM -P "$$SERVER_PID" 2>/dev/null || true; \
+			kill -TERM "$$SERVER_PID" 2>/dev/null || true; \
+			kill -CONT "$$SERVER_PID" 2>/dev/null || true; \
+			wait "$$SERVER_PID" 2>/dev/null || true; \
+		fi; \
+	}; \
+	trap cleanup INT TERM HUP EXIT; \
+	$(VENV_UVICORN) app.main:app --app-dir backend --workers 1 --reload --host 127.0.0.1 --port $(API_PORT) & \
+	SERVER_PID=$$!; \
+	wait "$$SERVER_PID"
+
+web:  ## Serve static frontend on http://localhost:$(WEB_PORT)
+	$(call stop_service,$(WEB_PORT),$(WEB_PID_FILE),Web,quiet)
+	@echo "Frontend running at http://localhost:$(WEB_PORT)"
+	@cleanup() { \
+		trap - INT TERM HUP EXIT; \
+		if [ -n "$$WEB_PID" ] && kill -0 "$$WEB_PID" 2>/dev/null; then \
+			kill -TERM "$$WEB_PID" 2>/dev/null || true; \
+			kill -CONT "$$WEB_PID" 2>/dev/null || true; \
+			wait "$$WEB_PID" 2>/dev/null || true; \
+		fi; \
+	}; \
+	trap cleanup INT TERM HUP EXIT; \
+	$(PYTHON) -m http.server $(WEB_PORT) --directory frontend & \
+	WEB_PID=$$!; \
+	wait "$$WEB_PID"
+
+dev:  ## Run backend API and frontend web server together
+	@if [ ! -x "$(VENV_UVICORN)" ]; then \
+		echo "Missing $(VENV_UVICORN). Run 'make setup' first."; \
+		exit 1; \
+	fi
+	$(call stop_service,$(API_PORT),$(API_PID_FILE),API,quiet)
+	$(call stop_service,$(WEB_PORT),$(WEB_PID_FILE),Web,quiet)
+	@echo "Starting API (http://localhost:$(API_PORT)) and Web (http://localhost:$(WEB_PORT))..."
+	@cleanup() { \
+		trap - INT TERM HUP EXIT; \
+		if [ -n "$$API_PID" ] && kill -0 "$$API_PID" 2>/dev/null; then \
+			pkill -TERM -P "$$API_PID" 2>/dev/null || true; \
+			kill -TERM "$$API_PID" 2>/dev/null || true; \
+			kill -CONT "$$API_PID" 2>/dev/null || true; \
+		fi; \
+		if [ -n "$$WEB_PID" ] && kill -0 "$$WEB_PID" 2>/dev/null; then \
+			kill -TERM "$$WEB_PID" 2>/dev/null || true; \
+			kill -CONT "$$WEB_PID" 2>/dev/null || true; \
+		fi; \
+		wait 2>/dev/null || true; \
+	}; \
+	trap cleanup INT TERM HUP EXIT; \
+	$(VENV_UVICORN) app.main:app --app-dir backend --workers 1 --reload --host 127.0.0.1 --port $(API_PORT) & \
+	API_PID=$$!; \
+	$(PYTHON) -m http.server $(WEB_PORT) --directory frontend & \
+	WEB_PID=$$!; \
+	sleep 1; \
+	if ! kill -0 "$$API_PID" 2>/dev/null; then \
+		echo "API failed to start."; \
+		exit 1; \
+	fi; \
+	wait "$$WEB_PID"
+
+# === Run (Background) ===
+
+api-bg-up:  ## Start FastAPI backend in background
+	@if [ ! -x "$(VENV_UVICORN)" ]; then \
+		echo "Missing $(VENV_UVICORN). Run 'make setup' first."; \
+		exit 1; \
+	fi
+	@mkdir -p "$(LOG_DIR)"
+	$(call stop_service,$(API_PORT),$(API_PID_FILE),API,quiet)
+	@PYTHONUNBUFFERED=1 nohup "$(VENV_UVICORN)" app.main:app --app-dir backend --workers 1 --host 127.0.0.1 --port $(API_PORT) > "$(API_LOG_FILE)" 2>&1 < /dev/null & \
+	pid=$$!; \
+	echo "$$pid" > "$(API_PID_FILE)"; \
+	sleep 1; \
+	if ! kill -0 "$$pid" 2>/dev/null; then \
+		echo "Failed to start API in background. Check $(API_LOG_FILE)."; \
+		rm -f "$(API_PID_FILE)"; \
+		exit 1; \
+	fi; \
+	echo "API started in background (PID $$pid) on http://127.0.0.1:$(API_PORT)"
+
+web-bg-up:  ## Start frontend web server in background
+	@mkdir -p "$(LOG_DIR)"
+	$(call stop_service,$(WEB_PORT),$(WEB_PID_FILE),Web,quiet)
+	@nohup "$(PYTHON)" -u -m http.server $(WEB_PORT) --directory frontend > "$(WEB_LOG_FILE)" 2>&1 < /dev/null & \
+	pid=$$!; \
+	echo "$$pid" > "$(WEB_PID_FILE)"; \
+	sleep 1; \
+	if ! kill -0 "$$pid" 2>/dev/null; then \
+		echo "Failed to start Web in background. Check $(WEB_LOG_FILE)."; \
+		rm -f "$(WEB_PID_FILE)"; \
+		exit 1; \
+	fi; \
+	echo "Web started in background (PID $$pid) on http://localhost:$(WEB_PORT)"
+
+bg-up: api-bg-up web-bg-up  ## Start both API and Web in background
+
+api-bg-down:  ## Stop background API server and free port $(API_PORT)
+	$(call stop_service,$(API_PORT),$(API_PID_FILE),API,verbose)
+
+web-bg-down:  ## Stop background Web server and free port $(WEB_PORT)
+	$(call stop_service,$(WEB_PORT),$(WEB_PID_FILE),Web,verbose)
+
+bg-down: api-bg-down web-bg-down  ## Stop both background servers and free ports
+
+rebuild-api: api-bg-down api-bg-up  ## Restart API server in background
+
+rebuild-web: web-bg-down web-bg-up  ## Restart Web server in background
+
+rebuild-a: rebuild-api rebuild-web  ## Restart both API and Web servers in background
+
+status:  ## Show background process and port status for API and Web
+	@for item in "API:$(API_PORT):$(API_PID_FILE)" "Web:$(WEB_PORT):$(WEB_PID_FILE)"; do \
+		name=$${item%%:*}; rest=$${item#*:}; \
+		port=$${rest%%:*}; pidfile=$${rest#*:}; \
+		pid="none"; \
+		if [ -f "$$pidfile" ]; then \
+			cand=$$(cat "$$pidfile" 2>/dev/null || true); \
+			if [ -n "$$cand" ] && kill -0 "$$cand" 2>/dev/null; then pid="$$cand"; fi; \
+		fi; \
+		listener=""; \
+		if command -v lsof >/dev/null 2>&1; then \
+			listener=$$(lsof -ti tcp:$$port -sTCP:LISTEN 2>/dev/null | tr '\n' ' ' || true); \
+		elif command -v ss >/dev/null 2>&1; then \
+			listener=$$(ss -lptnH "sport = :$$port" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | sort -u | tr '\n' ' '); \
+		fi; \
+		if [ -n "$$listener" ]; then \
+			echo "$$name: running on port $$port (PID file: $$pid, listening PID: $$listener)"; \
+		else \
+			echo "$$name: stopped (port $$port free)"; \
+		fi; \
+	done
+
+# === Logs ===
+
+log-api:  ## Stream background API logs
+	@mkdir -p "$(LOG_DIR)" && touch "$(API_LOG_FILE)"
+	@tail -n 50 -f "$(API_LOG_FILE)"
+
+log-web:  ## Stream background Web logs
+	@mkdir -p "$(LOG_DIR)" && touch "$(WEB_LOG_FILE)"
+	@tail -n 50 -f "$(WEB_LOG_FILE)"
+
+logs:  ## Stream both background API and Web logs
+	@mkdir -p "$(LOG_DIR)" && touch "$(API_LOG_FILE)" "$(WEB_LOG_FILE)"
+	@tail -n 50 -f "$(API_LOG_FILE)" "$(WEB_LOG_FILE)"
+
+# === Database ===
+
+migration:  ## Apply pending SQLite .sql migrations
+	@$(RUN_PYTHON) -c "import runpy, sys; sys.path.insert(0, 'backend'); sys.argv = ['app.migrate', 'up']; runpy.run_module('app.migrate', run_name='__main__')"
+
+new-migration:  ## Generate next numbered .sql migration template (NAME=slug)
+	@$(RUN_PYTHON) -c "import runpy, sys; sys.path.insert(0, 'backend'); sys.argv = ['app.migrate', 'new', sys.argv[1]]; runpy.run_module('app.migrate', run_name='__main__')" "$(NAME)"
+
+seed:  ## Create or update initial manager account from .env
+	@$(RUN_PYTHON) -c "import runpy, sys; sys.path.insert(0, 'backend'); sys.argv = ['app.seed']; runpy.run_module('app.seed', run_name='__main__')"
+
+# === Testing ===
+
+test:  ## Run Python unit and API test suite
+	@$(RUN_PYTHON) -m pytest
+
+
+===== FILE: pyproject.toml =====
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["backend/tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["backend"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "backend"
+strict = true
+

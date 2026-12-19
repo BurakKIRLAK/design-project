@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 from app.constants import (
     DEFAULT_APP_NAME,
@@ -29,6 +30,7 @@ from app.constants import (
 from app.exceptions import ValidationError
 
 _PLACEHOLDER_SECRET = "GENERATE_SECRET"
+_ORIGIN_ENV_KEYS = ("CORS_ALLOWED_ORIGINS", "ALLOWED_ORIGINS")
 _DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
@@ -103,45 +105,87 @@ def _resolve_jwt_secret(raw_secret: str | None, app_env: str) -> str:
     return DEV_FALLBACK_JWT_SECRET
 
 
+def _load_env_file_values(env_file: Path | None) -> dict[str, str | None]:
+    target_env = env_file or _DEFAULT_ENV_FILE
+    if not target_env.is_file():
+        return {}
+    return dotenv_values(dotenv_path=target_env)
+
+
+def _read_env(key: str, file_values: Mapping[str, str | None]) -> str | None:
+    if key in os.environ:
+        return os.environ[key]
+    return file_values.get(key)
+
+
+def _read_first_env(keys: tuple[str, ...], file_values: Mapping[str, str | None]) -> str | None:
+    # Process environment aliases must override .env file defaults.
+    for key in keys:
+        if key in os.environ:
+            value = os.environ[key]
+            if value.strip():
+                return value
+    if any(key in os.environ for key in keys):
+        return ""
+    for key in keys:
+        value = file_values.get(key)
+        if value and value.strip():
+            return value
+    return None
+
+
 def load_settings(env_file: Path | None = None) -> Settings:
     """Load settings from environment variables."""
-    target_env = env_file or (_DEFAULT_ENV_FILE if _DEFAULT_ENV_FILE.is_file() else None)
-    load_dotenv(dotenv_path=target_env, override=False)
+    file_values = _load_env_file_values(env_file)
 
-    app_env = (os.getenv("APP_ENV") or ENV_DEVELOPMENT).strip().lower()
-    raw_log_file = (os.getenv("LOG_FILE_PATH") or "").strip()
-    raw_origins = os.getenv("CORS_ALLOWED_ORIGINS") or os.getenv("ALLOWED_ORIGINS")
+    app_env = (_read_env("APP_ENV", file_values) or ENV_DEVELOPMENT).strip().lower()
+    raw_log_file = (_read_env("LOG_FILE_PATH", file_values) or "").strip()
+    raw_origins = _read_first_env(_ORIGIN_ENV_KEYS, file_values)
 
     return Settings(
-        app_name=(os.getenv("APP_NAME") or DEFAULT_APP_NAME).strip(),
+        app_name=(_read_env("APP_NAME", file_values) or DEFAULT_APP_NAME).strip(),
         app_env=app_env,
-        app_debug=_parse_bool(os.getenv("APP_DEBUG"), default=app_env != ENV_PRODUCTION),
-        sqlite_db_path=(os.getenv("SQLITE_DB_PATH") or DEFAULT_SQLITE_DB_PATH).strip(),
-        jwt_secret=_resolve_jwt_secret(os.getenv("JWT_SECRET"), app_env),
+        app_debug=_parse_bool(
+            _read_env("APP_DEBUG", file_values),
+            default=app_env != ENV_PRODUCTION,
+        ),
+        sqlite_db_path=(
+            _read_env("SQLITE_DB_PATH", file_values) or DEFAULT_SQLITE_DB_PATH
+        ).strip(),
+        jwt_secret=_resolve_jwt_secret(_read_env("JWT_SECRET", file_values), app_env),
         jwt_expire_minutes=_parse_int(
-            os.getenv("JWT_EXPIRE_MINUTES"),
+            _read_env("JWT_EXPIRE_MINUTES", file_values),
             DEFAULT_JWT_EXPIRE_MINUTES,
             "JWT_EXPIRE_MINUTES",
         ),
         cors_allowed_origins=_parse_origins(raw_origins, app_env),
-        log_level=(os.getenv("LOG_LEVEL") or DEFAULT_LOG_LEVEL).strip().upper(),
+        log_level=(
+            _read_env("LOG_LEVEL", file_values) or DEFAULT_LOG_LEVEL
+        ).strip().upper(),
         log_file_path=raw_log_file or None,
-        seed_manager_username=(os.getenv("SEED_MANAGER_USERNAME") or "").strip(),
-        seed_manager_password=os.getenv("SEED_MANAGER_PASSWORD") or "",
-        seed_manager_role=(os.getenv("SEED_MANAGER_ROLE") or ROLE_MANAGER).strip(),
-        trust_proxy_headers=_parse_bool(os.getenv("TRUST_PROXY_HEADERS"), default=False),
+        seed_manager_username=(
+            _read_env("SEED_MANAGER_USERNAME", file_values) or ""
+        ).strip(),
+        seed_manager_password=_read_env("SEED_MANAGER_PASSWORD", file_values) or "",
+        seed_manager_role=(
+            _read_env("SEED_MANAGER_ROLE", file_values) or ROLE_MANAGER
+        ).strip(),
+        trust_proxy_headers=_parse_bool(
+            _read_env("TRUST_PROXY_HEADERS", file_values),
+            default=False,
+        ),
         demo_max_edits=_parse_int(
-            os.getenv("DEMO_MAX_EDITS"),
+            _read_env("DEMO_MAX_EDITS", file_values),
             DEMO_MAX_EDITS,
             "DEMO_MAX_EDITS",
         ),
         demo_ttl_seconds=_parse_int(
-            os.getenv("DEMO_TTL_SECONDS"),
+            _read_env("DEMO_TTL_SECONDS", file_values),
             DEMO_TTL_SECONDS,
             "DEMO_TTL_SECONDS",
         ),
         demo_max_active_sessions=_parse_int(
-            os.getenv("DEMO_MAX_ACTIVE_SESSIONS"),
+            _read_env("DEMO_MAX_ACTIVE_SESSIONS", file_values),
             DEMO_MAX_ACTIVE_SESSIONS,
             "DEMO_MAX_ACTIVE_SESSIONS",
         ),
