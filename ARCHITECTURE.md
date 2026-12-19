@@ -30,25 +30,56 @@ classDiagram
         +get_all_products() list~Product~
         +add_shelf(shelf) void
         +update_shelf_rect(shelf_number, new_rect) void
+        +apply_batch_shelf_layout(updates) list~Shelf~
         +remove_shelf(shelf_number, force) Shelf
-        +get_shelf(shelf_number) Shelf
+        +add_fixture(fixture) void
+        +update_fixture(fixture_id, spec) StoreFixture
+        +remove_fixture(fixture_id) StoreFixture
+        +get_shelf_warnings(shelf_number) list~str~
+        +clone_for_store(new_id, name, loc, include_products, id_gen) Supermarket
         +add_product(product) void
         +update_product(product_id, spec) Product
         +remove_product(product_id) Product
-        +find_product_by_barcode(barcode) Product
-        +find_product_by_id(product_id) Product
     }
 
     class Shelf {
         +int shelf_number
         +str label
         +FloorRect rect
+        +str shape
+        +int rotation
+        +str shelf_type
+        +str color
+        +str icon
         +add_product(product) void
         +remove_product_by_id(product_id) Product
         +has_products() bool
-        +has_barcode(barcode) bool
         +overlaps_with(other) bool
         +fits_within(store_size) bool
+    }
+
+    class StoreFixture {
+        +str fixture_id
+        +str fixture_type
+        +str label
+        +FloorRect rect
+        +int rotation
+        +str open_side
+        +is_solid() bool
+        +swing_clearance_rect(store_size) FloorRect
+        +blocks_rect(other, store_size) bool
+        +warns_rect(other, store_size) bool
+    }
+
+    class ShelfTemplate {
+        +str template_id
+        +str name
+        +float width
+        +float height
+        +str shape
+        +str shelf_type
+        +str color
+        +str icon
     }
 
     class Product {
@@ -57,6 +88,9 @@ classDiagram
         +str barcode
         +date expiration_date
         +int shelf_number
+        +float pos_x
+        +float pos_y
+        +is_front_row() bool
         +days_until_expiry(ref_date) int
         +is_expired(ref_date) bool
         +is_expiring_soon(ref_date) bool
@@ -70,21 +104,23 @@ classDiagram
     }
 
     Supermarket *-- "0..*" Shelf : contains
+    Supermarket *-- "0..*" StoreFixture : contains
     Shelf *-- "0..*" Product : holds
     Supermarket --> Dimensions : floor size
     Shelf --> FloorRect : floor rect
+    StoreFixture --> FloorRect : floor rect
     User "1" --> "0..*" Supermarket : owns in DB
+    User "1" --> "0..*" ShelfTemplate : owns in DB
 ```
 
 ### Key Domain Invariants
-* **Floor Geometry:** Shelves must stay within store bounds (`0 <= x`, `0 <= y`, `x + width <= store.width`, `y + height <= store.height`) and cannot overlap (`ALLOW_SHELF_OVERLAP = False`).
-* **Barcode Scope:** Product barcodes (8–14 digits) must be unique per supermarket `(supermarket_id, barcode)`, not globally across stores or demo sessions.
-* **Single Product Source:** `Supermarket.get_all_products()` aggregates products dynamically from shelves to avoid stale duplicate lists.
-* **Safe Shelf Removal:** Deleting a non-empty shelf requires `force=true`.
+* **Floor Geometry & Fixtures:** Shelves and fixtures stay within store bounds (`0 <= x`, `0 <= y`, `x + width <= store.width`, `y + height <= store.height`). Shelves cannot overlap each other (`ALLOW_SHELF_OVERLAP = False`) or solid fixtures (`checkout`, door bodies). `storage_zone` allows shelves inside; `fire_exit` swing clearance blocks shelves, while `swing_door` clearance emits soft warnings.
+* **Shelf Styles & Product Positions:** Shelves store `shape` (`rectangle`, `circle`, `triangle`, `capsule`), `rotation` (`0`, `90`, `180`, `270`), and expiry-safe `shelf_type`, `color`, and `icon`. Products store normalized `[0.0, 1.0]` shelf coordinates (`pos_x`, `pos_y`; `pos_y >= 0.5` = Front row).
+* **Barcode Scope & Safe Removal:** Barcodes (8–14 digits) are unique per supermarket `(supermarket_id, barcode)` and stay isolated across cloned stores. `Supermarket.get_all_products()` aggregates dynamically from shelves, and deleting a populated shelf requires `force=true`.
 
-## Data Flow: Demo RAM vs. SQLite DB
+## SQL Migrations & Data Flow
 
-The backend runs on a single `uvicorn` worker (`--workers 1`) so in-memory demo workspaces, per-owner locks, and IP rate-limit buckets remain consistent in process memory.
+The backend runs on a single `uvicorn` worker (`--workers 1`) so in-memory demo workspaces, per-owner locks, and IP rate-limit buckets stay consistent in process memory.
 
 ```text
 Frontend (ui.js -> api.js)
@@ -93,16 +129,17 @@ Frontend (ui.js -> api.js)
   │                                                                   │
   │                                                           StoreLockRegistry (per owner)
   │                                                                   │
-  │                                                           StoreRepository ──▶ SQLite (WAL + FK)
+  │                                                           Store / Template Repositories ──▶ SQLite (WAL + FK)
   │
   └── X-Demo-Session: <token> ──────────▶ get_current_actor() ──▶ ActorContext(is_demo=True, demo_id)
                                                                       │
                                                               DemoSessionManager (RAM + session Lock)
 ```
 
-* **Manager Mode (Persistent):** Authenticated via `bcrypt` password verification and `HS256` JWT. `StoreRepository` uses `aiosqlite` (`PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`) and batch queries (`list_by_owner`, `get_by_id`) to avoid N+1 queries.
-* **Demo Mode (Ephemeral RAM):** `DemoSessionManager` creates isolated pre-populated stores with a 25-edit cap, 2-hour TTL, and a 200-session limit. Expired sessions are purged in the background every 300 seconds and return `410 Gone`.
-* **Security & Protection:** Global exception handlers map domain errors to a uniform JSON `ErrorResponse` (`code`, `message`, `details`). `InMemoryRateLimiter` protects general, login, and demo-creation routes per client IP.
+* **SQL Migrations & Cached Queries:** `backend/sql/migrations/` holds versioned DDL (`001_initial_schema.sql`, `002_shelf_shapes_and_product_positions.sql`, `003_shelf_styles_fixtures_and_templates.sql`) applied transactionally by `app/migrate.py` and tracked in `schema_migrations` (`version`, `filename`, `checksum`, `applied_at`). Parameterized SQL files in `backend/sql/queries/` are preloaded once by `sql_loader.py` to avoid runtime disk I/O.
+* **Manager Mode (Persistent):** Authenticated via `bcrypt` and `HS256` JWT. `StoreRepository` and `TemplateRepository` use `aiosqlite` (`PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`) and batch queries (`list_by_owner`, `get_by_id`) without N+1 loops.
+* **Demo Mode (Ephemeral RAM):** `DemoSessionManager` provides isolated pre-populated stores and starter templates with a 25-edit cap, 2-hour TTL, and 200-session cap. Expired sessions are purged every 300 seconds and return `410 Gone`.
+* **Security & Protection:** Global exception handlers return a uniform JSON `ErrorResponse` (`code`, `message`, `details`). `InMemoryRateLimiter` protects general, login, and demo-creation routes per client IP.
 
 ## API Structure
 
@@ -113,6 +150,8 @@ All versioned endpoints live under `/api/v1` and follow `backend/app/schemas.py`
 | System | `GET /health`, `GET /api/v1/config` | Service health and shared domain constants |
 | Auth | `POST /api/v1/auth/login`, `GET /api/v1/auth/me` | Manager JWT sign-in and profile lookup |
 | Demo | `POST/GET/DELETE /api/v1/demo/session` | Demo session lifecycle and remaining edits |
-| Stores | `GET/POST /api/v1/stores`, `GET/PATCH/DELETE /api/v1/stores/{id}` | Supermarket CRUD and floor sizing |
-| Shelves | `POST /api/v1/stores/{id}/shelves`, `PATCH/DELETE /api/v1/stores/{id}/shelves/{shelf_number}` | Shelf placement, resize, and removal |
-| Products | `GET /api/v1/stores/{id}/products/search`, `POST /api/v1/stores/{id}/products`, `PATCH/DELETE /api/v1/stores/{id}/products/{product_id}` | Product CRUD and debounced search |
+| Stores | `GET/POST /api/v1/stores`, `GET/PATCH/DELETE /api/v1/stores/{id}`, `POST /api/v1/stores/{id}/clone` | Supermarket CRUD, sizing, and transactional cloning |
+| Shelves | `POST /api/v1/stores/{id}/shelves`, `PATCH /api/v1/stores/{id}/shelves/batch-layout`, `PATCH/DELETE /api/v1/stores/{id}/shelves/{shelf_number}` | Shelf placement, styling, atomic batch layout, and removal |
+| Fixtures | `POST /api/v1/stores/{id}/fixtures`, `PATCH/DELETE /api/v1/stores/{id}/fixtures/{fixture_id}` | Architectural doors, checkouts, and storage zones |
+| Products | `GET /api/v1/stores/{id}/products/search`, `POST /api/v1/stores/{id}/products`, `PATCH/DELETE /api/v1/stores/{id}/products/{product_id}` | Product CRUD, shelf placement, and debounced search |
+| Templates | `GET/POST /api/v1/templates`, `DELETE /api/v1/templates/{template_id}` | Account-level reusable shelf presets |

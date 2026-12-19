@@ -18,7 +18,7 @@ Store managers can design 2D store layouts with grid-snapped shelves, manage pro
 cp .env.example .env
 ```
 
-2. Build and start the single-worker API container with persistent SQLite volume:
+2. Build and start the single-worker API container (runs pending SQL migrations before starting `uvicorn`):
 
 ```bash
 docker compose up -d --build
@@ -27,7 +27,7 @@ docker compose up -d --build
 3. Seed the manager account inside the running container:
 
 ```bash
-docker compose exec api env PYTHONPATH=/app/backend python -m app.seed
+docker compose exec api python -m app.seed
 ```
 
 4. Verify health and shared config:
@@ -44,6 +44,7 @@ Requires Python 3.12+ and GNU Make.
 cp .env.example .env
 # Set JWT_SECRET (or keep dev default) and SEED_MANAGER_PASSWORD in .env
 make setup
+make migration
 make seed
 make dev
 ```
@@ -52,10 +53,11 @@ make dev
 * Backend API: `http://127.0.0.1:8000`
 * API Docs: `http://127.0.0.1:8000/docs`
 
-Run linters (`ruff`, `mypy`) and tests:
+Run linters (`ruff`, `mypy`) and tests, or generate a new SQL migration:
 
 ```bash
 make check
+make new-migration NAME=your_migration_name
 ```
 
 ## Deployment Notes (1 GB RAM VPS + Vercel)

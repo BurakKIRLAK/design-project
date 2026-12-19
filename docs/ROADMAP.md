@@ -137,13 +137,13 @@
 *Goal: Verify backward compatibility and transactional safety via automated tests, and prepare synchronized project documentation.*
 
 - [x] **Phase 7 Unit, Migration & API Test Suite (`Target: Backend`):** Add unit, migration, and API tests covering `003` SQL migration, fixture and door-clearance rules, atomic batch layout rollback on collision/bounds errors, store cloning integrity, and 1-edit demo accounting — *Verify: all existing Phase 1–6 tests and new Phase 7 tests pass cleanly*.
-- [ ] **Project Documentation (`README.md`, `ARCHITECTURE.md`) & Roadmap Sync Audit (`Target: Docs`):**
+- [x] **Project Documentation (`README.md`, `ARCHITECTURE.md`) & Roadmap Sync Audit (`Target: Docs`):**
   - Write `README.md` in short, clear B2 English containing only project overview and quick Docker/local setup steps (`make migration`, etc.) with no duplicate architecture text *(add live demo link and screenshots once `FINAL` deploy is complete)*.
   - Run a **Docs & Roadmap Sync Audit** to update `ARCHITECTURE.md` (with `.sql` migration structure, shelf shape/rotation, and product position fields), remove duplicated or outdated notes across `README.md`, `ARCHITECTURE.md`, and `ROADMAP.md`, remove broken file links, and mark `[x]` only on 100% working, tested tasks.
 
 ### FINAL: Docker & Hosting (Owner: Burak)
 *Goal: Containerize the tested backend and deploy both backend and frontend to production.*
 
-- [ ] **Containerize Python Backend with Docker (`Target: Infra`):** Create a lightweight `Dockerfile` (based on `python:3.12-slim`, `--no-cache-dir`, non-root user), a `.dockerignore`, and a `docker-compose.yml` running pending SQL migrations (`make migration` / migration CLI) against the **persistent Docker volume** before starting `uvicorn` with `--workers 1`, `.env` config, and `/health` check.
+- [x] **Containerize Python Backend with Docker (`Target: Infra`):** Create a lightweight `Dockerfile` (based on `python:3.12-slim`, `--no-cache-dir`, non-root user), a `.dockerignore`, and a `docker-compose.yml` running pending SQL migrations (`make migration` / migration CLI) against the **persistent Docker volume** before starting `uvicorn` with `--workers 1`, `.env` config, and `/health` check.
 - [ ] **Deploy Dockerized Backend on 1GB RAM Server (`Target: Infra`):** Deploy the Dockerized backend on the 1GB RAM server and verify low RAM/disk usage and persistent SQLite data across container restarts.
 - [ ] **Host Frontend on Vercel & Verify Live Auth (`Target: Infra`):** Host the responsive frontend on Vercel with a free `.vercel.app` domain, verify cross-origin `X-Demo-Session` and JWT auth on desktop and mobile Safari/Chrome, and add the live demo link + screenshots to `README.md`.
