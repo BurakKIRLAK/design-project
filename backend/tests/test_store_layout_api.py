@@ -172,6 +172,19 @@ class TestPhase7Api(unittest.TestCase):
                     },
                 )
                 self.assertEqual(swing.status_code, 201)
+                swing_id = swing.json()["fixture_id"]
+
+                storage = client.post(
+                    f"{API_V1_PREFIX}/stores/{store_id}/fixtures",
+                    headers=h1,
+                    json={
+                        "fixture_type": "storage_zone",
+                        "label": "Back Storage",
+                        "rect": {"x": 13.0, "y": 0.5, "width": 5.0, "height": 3.5},
+                    },
+                )
+                self.assertEqual(storage.status_code, 201)
+                storage_id = storage.json()["fixture_id"]
 
                 # Fire exit clearance blocks shelf; swing door clearance warns softly.
                 blocked_fire = client.post(
@@ -197,6 +210,63 @@ class TestPhase7Api(unittest.TestCase):
                 )
                 self.assertEqual(warned_shelf.status_code, 201)
                 self.assertEqual(len(warned_shelf.json()["warnings"]), 1)
+
+                storage_shelf = client.post(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves",
+                    headers=h1,
+                    json={
+                        "shelf_number": 4,
+                        "label": "Storage Rack",
+                        "rect": {"x": 13.5, "y": 1.0, "width": 2.0, "height": 1.5},
+                    },
+                )
+                self.assertEqual(storage_shelf.status_code, 201)
+                self.assertEqual(
+                    client.delete(
+                        f"{API_V1_PREFIX}/stores/{store_id}/shelves/4",
+                        headers=h1,
+                    ).status_code,
+                    200,
+                )
+
+                updated_swing = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}/fixtures/{swing_id}",
+                    headers=h1,
+                    json={"label": "Updated Main Door", "open_side": "right"},
+                )
+                self.assertEqual(updated_swing.status_code, 200)
+                self.assertEqual(updated_swing.json()["label"], "Updated Main Door")
+                self.assertEqual(updated_swing.json()["open_side"], "right")
+
+                fixture_conflict = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}/fixtures/{swing_id}",
+                    headers=h1,
+                    json={"rect": {"x": 1.0, "y": 1.0, "width": 2.0, "height": 1.0}},
+                )
+                self.assertEqual(fixture_conflict.status_code, 409)
+                self.assertEqual(fixture_conflict.json()["code"], ERR_CODE_CONFLICT)
+
+                other_fixture_del = client.delete(
+                    f"{API_V1_PREFIX}/stores/{store_id}/fixtures/{storage_id}",
+                    headers=h2,
+                )
+                self.assertEqual(other_fixture_del.status_code, 404)
+                self.assertEqual(other_fixture_del.json()["code"], ERR_CODE_NOT_FOUND)
+
+                self.assertEqual(
+                    client.delete(
+                        f"{API_V1_PREFIX}/stores/{store_id}/fixtures/{storage_id}",
+                        headers=h1,
+                    ).status_code,
+                    200,
+                )
+                self.assertEqual(
+                    client.delete(
+                        f"{API_V1_PREFIX}/stores/{store_id}/fixtures/{storage_id}",
+                        headers=h1,
+                    ).status_code,
+                    404,
+                )
 
                 # Atomic batch layout rollback on collision, then successful swap.
                 bad_batch = client.patch(
@@ -363,7 +433,7 @@ class TestPhase7Api(unittest.TestCase):
                     DEMO_MAX_EDITS - 2,
                 )
 
-                # Creating a demo template consumes 1 edit.
+                # Creating and deleting a demo template each consume 1 edit.
                 tpl = client.post(
                     f"{API_V1_PREFIX}/templates",
                     headers=headers,
@@ -379,3 +449,57 @@ class TestPhase7Api(unittest.TestCase):
                 )
                 self.assertEqual(tpl.status_code, 201)
                 self.assertEqual(tpl.json()["demo_status"]["remaining_edits"], DEMO_MAX_EDITS - 3)
+                tpl_id = tpl.json()["template_id"]
+
+                del_tpl = client.delete(
+                    f"{API_V1_PREFIX}/templates/{tpl_id}",
+                    headers=headers,
+                )
+                self.assertEqual(del_tpl.status_code, 200)
+                self.assertEqual(
+                    del_tpl.json()["demo_status"]["remaining_edits"],
+                    DEMO_MAX_EDITS - 4,
+                )
+
+                # Adding, updating, and deleting a demo fixture each consume 1 edit.
+                fix_add = client.post(
+                    f"{API_V1_PREFIX}/stores/demo-central/fixtures",
+                    headers=headers,
+                    json={
+                        "fixture_type": "checkout",
+                        "label": "Express Till",
+                        "rect": {"x": 14.0, "y": 11.0, "width": 3.0, "height": 1.5},
+                        "open_side": "none",
+                    },
+                )
+                self.assertEqual(fix_add.status_code, 201)
+                self.assertEqual(
+                    fix_add.json()["demo_status"]["remaining_edits"],
+                    DEMO_MAX_EDITS - 5,
+                )
+                demo_fix_id = fix_add.json()["fixture_id"]
+
+                fix_patch = client.patch(
+                    f"{API_V1_PREFIX}/stores/demo-central/fixtures/{demo_fix_id}",
+                    headers=headers,
+                    json={
+                        "label": "Express Till 2",
+                        "rect": {"x": 14.5, "y": 11.0, "width": 3.0, "height": 1.5},
+                    },
+                )
+                self.assertEqual(fix_patch.status_code, 200)
+                self.assertEqual(fix_patch.json()["label"], "Express Till 2")
+                self.assertEqual(
+                    fix_patch.json()["demo_status"]["remaining_edits"],
+                    DEMO_MAX_EDITS - 6,
+                )
+
+                fix_del = client.delete(
+                    f"{API_V1_PREFIX}/stores/demo-central/fixtures/{demo_fix_id}",
+                    headers=headers,
+                )
+                self.assertEqual(fix_del.status_code, 200)
+                self.assertEqual(
+                    fix_del.json()["demo_status"]["remaining_edits"],
+                    DEMO_MAX_EDITS - 7,
+                )

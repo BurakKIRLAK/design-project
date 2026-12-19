@@ -7,7 +7,9 @@
 
 ---
 
-## Phase 1: Project Setup, Constants & Core OOP Structure (Python)
+## Completed Foundation (Phases 1–6 & Phase 7 UI/Config)
+
+### Phase 1: Project Setup, Constants & Core OOP Structure (Python)
 - [x] Create the Git repository, Python virtual environment, and clean project folders (`backend/`, `frontend/`).
 - [x] Create a central `constants.py` file for shared limits and rules (store min/max sizes, shelf limits, coordinate unit in meters and grid snap step like `0.5m`, overlap policy, expiration warning days) so no unexplained numbers are written inside class methods.
 - [x] Create a central `utils.py` file for shared helper functions (standard `YYYY-MM-DD` date parsing, barcode formatting, and text checks) instead of repeating helper code in multiple classes.
@@ -21,7 +23,7 @@
 - [x] Keep pure OOP models separate from file/database saving code so core logic stays easy to test.
 - [x] Write isolated unit tests using only the installed Python test runner (`pytest` / `unittest`) and built-in mocks to check OOP classes, empty/null inputs, limit values (e.g., exact expiry today, min/max store and shelf sizes, boundary overflow, duplicate barcodes in the same store vs. different stores), and expected exceptions.
 
-## Phase 2: Backend API, Security & Demo Memory Storage (Python)
+### Phase 2: Backend API, Security & Demo Memory Storage (Python)
 - [x] Set up a FastAPI server (running on `--workers 1` so RAM data stays shared) and allow CORS only for the frontend URL (including custom headers like `Authorization` and `X-Demo-Session`).
 - [x] Create one central `settings.py` file to load all environment variables (`.env` secrets like the JWT key, SQLite database file path, seeded manager credentials, and allowed URLs) instead of reading `os.getenv` across different files.
 - [x] Set up one central `logger.py` with a standard log format (and rotating file handler if saving to disk) for all server logs (never use scattered `print()` statements).
@@ -43,7 +45,7 @@
 - [x] Stop users from deleting a shelf if it still has products inside, or show a clear warning first.
 - [x] Write API and service tests (using FastAPI `TestClient` and mocked/in-memory SQLite storage) covering auth errors, expired tokens, duplicate barcodes within the same store vs. across different stores/sessions, non-empty shelf deletion errors, exact `25/25` demo limits, expired session cleanup (`410`), and simultaneous edit requests.
 
-## Phase 3: Mobile-Friendly 2D Store Map (Frontend)
+### Phase 3: Mobile-Friendly 2D Store Map (Frontend)
 - [x] Build a portrait-first responsive layout using CSS Flexbox/Grid, dynamic height (`100dvh`), and phone Safe Area margins (`env(safe-area-inset-*)`) so notches and virtual keyboards never break the screen.
 - [x] Clamp layout and panel sizes with shared `max-width` limits (e.g., `1280px` main container, clamped side panels) so the UI shrinks smoothly on small phones and never stretches too wide on big monitors.
 - [x] Split frontend JavaScript into small, single-purpose ES modules (`constants.js`, `api.js`, `canvas.js`, `ui.js`, `helpers.js`), detect `API_BASE_URL` cleanly in `constants.js` via `window.location.hostname` (local dev vs. production backend URL, since static JS has no build-time `.env`), and load shared limits from the backend `/config` endpoint.
@@ -65,14 +67,14 @@
 - [x] Build a clamped side panel (desktop) and Safe-Area bottom drawer (mobile) with proper focus handling inside open popups to view, add, edit, and remove products on that shelf.
 - [x] Prevent XSS security bugs: display all user inputs (product, shelf, and store names) as plain text (`textContent`), never raw HTML (`innerHTML`).
 
-## Phase 4: Smart Store Features & User Experience
+### Phase 4: Smart Store Features & User Experience
 - [x] Show shelves in yellow or red on the map if they hold soon-to-expire or expired products (using the shared warning days from backend `/config`).
 - [x] Add a search bar to find any product by name or barcode using **300ms debouncing** plus `AbortController` to cancel outdated requests (preventing rapid typing from triggering IP rate limits), and highlight the matching shelf on the map.
 - [x] Show a short summary for each store (total shelves, total products, and expired item alerts).
 - [x] Always explain blocked actions clearly in B2 English (for example: *"Switch to Edit Mode to move shelves"* or *"Remove products before deleting this shelf"*).
 - [x] Add loading badges, delete confirmation popups, clear success/error alerts, and optional light mobile vibration on key touch actions.
 
-## Phase 5: Code Audits & Architecture Docs
+### Phase 5: Code Audits & Architecture Docs
 - [x] Run a **Constants & Magic Literal Audit** across Python and JS files to move hidden hardcoded values into `constants.py` or `constants.js` and verify client-server sync.
 - [x] Run a **Centralization & Standardization (SSOT) Audit** to merge duplicate helpers, scattered env/log calls, and uneven error/response formats into shared modules without breaking API contracts or business logic.
 - [x] Run a **Cross-Layer & Protocol Sync Audit** to verify that all JSON field names, date formats, validation rules, error codes, and response handlers match 100% between Python `schemas.py` and JS `api.js` with zero silent mismatches.
@@ -83,7 +85,7 @@
 - [x] Run a **Performance & Hot-Path Audit** on frequently used paths (canvas drawing, debounced search, SQLite batched loading, and RAM demo cleanup) to cut CPU/RAM waste without over-complicating simple CRUD code.
 - [x] Write `ARCHITECTURE.md` in short, clear B2 English containing the OOP UML class diagram (`Supermarket`, `Shelf`, `Product`, `User`), data flow (RAM Demo vs. SQLite DB), and API structure.
 
-## Phase 6: SQL Migrations, Minimalist UI/UX, Themes, Shelf Shapes & Product Placement
+### Phase 6: SQL Migrations, Minimalist UI/UX, Themes, Shelf Shapes & Product Placement
 - [x] **Separate `.sql` Files & SQLite Migration System:**
   - Move all SQL table definitions and runtime SQL queries out of Python strings into dedicated `.sql` files (`backend/sql/migrations/` and `backend/sql/queries/`), loading and caching query files once at startup so hot paths do zero extra disk reads.
   - Build a lightweight, transactional SQLite migration runner (`migrate.py`) tracked by a `schema_migrations` table (`version`, `filename`, `checksum`, `applied_at`) with `PRAGMA foreign_keys=ON`.
@@ -107,21 +109,41 @@
   - On the main 2D store map (when zoomed in / LOD threshold from `constants.js`), display mini color-coded product dots at their relative `pos_x, pos_y` positions inside each shelf so Front vs. Back items and expiry alerts are visible at a glance.
 - [x] **UX Polish & Feedback:** Add subtle non-blocking toast notifications, clean empty-state prompts for empty stores/shelves, and keyboard shortcuts (`Esc` to close drawer, `Ctrl+Z` to undo layout change, `Delete` with confirm).
 
-## Phase 7: Store Fixtures, Shelf Styles, Auto-Layout, Cloning & Export
+### Phase 7: Store Fixtures, Shelf Styles, Auto-Layout, Cloning & Export (Completed Items)
 - [x] Extend `constants.py`, `constants.js`, and `/api/v1/config` with shelf types (`standard`, `island_fridge`, `wall_cooler`), fixture types (`swing_door`, `sliding_door`, `fire_exit`, `checkout`, `storage_zone`), an expiry-safe shelf color/icon palette (strictly excluding yellow/red alert hues), and supermarket aisle gap defaults (`DEFAULT_AISLE_GAP_M`, `MIN_AISLE_GAP_M`, `MAX_AISLE_GAP_M`) — *Verify: client and server load identical enum values, color presets, and gap limits from `/config` with zero hardcoded duplicates* (`Target: Full-Stack`)
-- [ ] Create migration `003_shelf_styles_fixtures_and_templates.sql` and update cached `.sql` query files to store shelf styling (`shelf_type`, `color`, `icon`), `store_fixtures` (`fixture_type`, `x`, `y`, `width`, `height`, `rotation`, `open_side`), and `shelf_templates` — *Verify: existing Phase 1–6 databases migrate cleanly with backward-compatible defaults and `PRAGMA foreign_keys=ON`* (`Target: DB`)
-- [ ] Add OOP domain models, validation rules, and RAM Demo support for `StoreFixture` and `ShelfTemplate`, isolating non-product fixtures from `Shelf` so `get_all_products()` and shelf deletion checks remain unaffected — *Verify: solid fixtures (`checkout`, door bodies) block shelf overlap, `storage_zone` allows shelves inside, and `fire_exit` swing clearance blocks overlapping shelves while normal doors show a soft warning* (`Target: Backend`)
-- [ ] Build CRUD endpoints for store fixtures and account-level shelf templates, plus an atomic batch layout endpoint (`PATCH /api/v1/stores/{id}/shelves/batch-layout`) and a transactional store clone endpoint (`POST /api/v1/stores/{id}/clone` with `include_products` flag) under `asyncio.Lock` — *Verify: batch layout validates all bounds, overlaps, and solid fixtures before saving (rolling back cleanly on error), clone preserves `(supermarket_id, barcode)` uniqueness, and each action counts as 1 edit in Demo mode* (`Target: Backend`)
 - [x] Add shelf visual customization UI: smart type-based defaults or expiry-safe pastel random colors on creation, a sticky "Active Style / Brush" mode for batch placement, and one-click Shelf Templates (save/apply size, shape, type, color, icon) — *Verify: yellow/red expiry alert borders and warning badges stay visually dominant over every preset shelf color* (`Target: Frontend`)
 - [x] Render architectural store fixtures on Konva.js including CAD-style 90° door swing arcs (`swing_door`), side-opening tracks (`sliding_door`), `fire_exit`, `checkout`, and background `storage_zone` layers — *Verify: fixtures follow grid snapping, rotation, Light/Dark theme tokens, and `storage_zone` stays below shelf interaction layers* (`Target: Frontend`)
 - [x] Implement touch-friendly Multi-Select (toolbar toggle on mobile + `Shift`/box select on desktop), Quick Alignment controls (Align Top/Bottom/Left/Center + Equalize Gaps), and obstacle-aware Auto-Layout (arranging store corridors within configurable min/max aisle gaps, avoiding solid fixtures, and leaving leftover space to the right of the last shelf) — *Verify: impossible min/max gaps show a clear B2 English warning without mutating any coordinates, and `Ctrl+Z` undoes the entire batch change in one step* (`Target: Full-Stack`)
 - [x] Add toggleable vector aisle dimension lines showing exact distances in meters (`m`) between adjacent or selected shelves on Konva.js — *Verify: labels scale cleanly across zoom levels without interfering with shelf tap or drag hit-areas* (`Target: Frontend`)
 - [x] Add a Store Clone modal (layout-only or full copy with products) and a clean "Preview & Export PNG" modal powered by client-side Konva export (`stage.toDataURL`) that appends an automatic Store Header (name and `W × H` size) and Symbol Legend strip — *Verify: exported PNG hides edit/drag handles, supports optional dimension-line inclusion, respects Light/Dark theme styling, and adds zero RAM/CPU load to the 1GB server* (`Target: Frontend`)
-- [ ] Add unit, migration, and API tests covering `003` SQL migration, fixture and door-clearance rules, atomic batch layout rollback on collision/bounds errors, store cloning integrity, and 1-edit demo accounting — *Verify: all existing Phase 1–6 tests and new Phase 7 tests pass cleanly* (`Target: Backend`)
 
-## FINAL: Docker, Hosting & Final Docs
-- [ ] Containerize the Python backend with **Docker**: create a lightweight `Dockerfile` (based on `python:3.12-slim`, `--no-cache-dir`, non-root user), a `.dockerignore`, and a `docker-compose.yml` running pending SQL migrations (`make migration` / migration CLI) against the **persistent Docker volume** before starting `uvicorn` with `--workers 1`, `.env` config, and `/health` check.
-- [ ] Deploy the Dockerized backend on the 1GB RAM server and verify low RAM/disk usage and persistent SQLite data across container restarts.
-- [ ] Host the responsive frontend on Vercel with a free `.vercel.app` domain and verify cross-origin `X-Demo-Session` and JWT auth on desktop and mobile Safari/Chrome.
-- [ ] Write `README.md` in short, clear B2 English containing only project overview, quick Docker/local setup steps (`make migration`, etc.), live demo link, and screenshots (no duplicate architecture text).
-- [ ] Run a **Docs & Roadmap Sync Audit** to update `ARCHITECTURE.md` (with `.sql` migration structure, shelf shape/rotation, and product position fields), remove duplicated or outdated notes across `README.md`, `ARCHITECTURE.md`, and `ROADMAP.md`, remove broken file links, and mark `[x]` only on 100% working, tested tasks.
+---
+
+## Remaining Work — Prioritized Execution Plan
+
+### Phase 1 (MVP / Core)
+*Goal: Unblock the completed Phase 7 frontend by delivering database persistence, domain validation, RAM Demo support, and core CRUD endpoints.*
+
+- [x] **Migration `003` & Cached SQL Queries (`Target: DB`):** Create migration `003_shelf_styles_fixtures_and_templates.sql` and update cached `.sql` query files to store shelf styling (`shelf_type`, `color`, `icon`), `store_fixtures` (`fixture_type`, `x`, `y`, `width`, `height`, `rotation`, `open_side`), and `shelf_templates` — *Verify: existing Phase 1–6 databases migrate cleanly with backward-compatible defaults and `PRAGMA foreign_keys=ON`*.
+- [x] **OOP Models, Fixture Validation & RAM Demo Support (`Target: Backend`):** Add OOP domain models, validation rules, and RAM Demo support for `StoreFixture` and `ShelfTemplate`, isolating non-product fixtures from `Shelf` so `get_all_products()` and shelf deletion checks remain unaffected — *Verify: solid fixtures (`checkout`, door bodies) block shelf overlap, `storage_zone` allows shelves inside, and `fire_exit` swing clearance blocks overlapping shelves while normal doors show a soft warning*.
+- [x] **Store Fixtures & Shelf Templates CRUD Endpoints (`Target: Backend`):** Build CRUD endpoints for store fixtures and account-level shelf templates (with JWT/ownership checks, `asyncio.Lock`, and RAM Demo support) — *Verify: validation rules match OOP constraints, demo users cannot touch manager stores, and each create/update/delete action counts as 1 edit in Demo mode*.
+
+### Phase 2 (Enhancements)
+*Goal: Deliver atomic batch layout and full store cloning workflows on top of core persistence.*
+
+- [ ] **Atomic Batch Layout & Transactional Store Clone Endpoints (`Target: Backend`):** Build an atomic batch layout endpoint (`PATCH /api/v1/stores/{id}/shelves/batch-layout`) and a transactional store clone endpoint (`POST /api/v1/stores/{id}/clone` with `include_products` flag) under `asyncio.Lock` — *Verify: batch layout validates all bounds, overlaps, and solid fixtures before saving (rolling back cleanly on error), clone preserves `(supermarket_id, barcode)` uniqueness, and each action counts as 1 edit in Demo mode*.
+
+### Tech Debt / Hardening
+*Goal: Verify backward compatibility and transactional safety via automated tests, and prepare synchronized project documentation.*
+
+- [ ] **Phase 7 Unit, Migration & API Test Suite (`Target: Backend`):** Add unit, migration, and API tests covering `003` SQL migration, fixture and door-clearance rules, atomic batch layout rollback on collision/bounds errors, store cloning integrity, and 1-edit demo accounting — *Verify: all existing Phase 1–6 tests and new Phase 7 tests pass cleanly*.
+- [ ] **Project Documentation (`README.md`, `ARCHITECTURE.md`) & Roadmap Sync Audit (`Target: Docs`):**
+  - Write `README.md` in short, clear B2 English containing only project overview and quick Docker/local setup steps (`make migration`, etc.) with no duplicate architecture text *(add live demo link and screenshots once `FINAL` deploy is complete)*.
+  - Run a **Docs & Roadmap Sync Audit** to update `ARCHITECTURE.md` (with `.sql` migration structure, shelf shape/rotation, and product position fields), remove duplicated or outdated notes across `README.md`, `ARCHITECTURE.md`, and `ROADMAP.md`, remove broken file links, and mark `[x]` only on 100% working, tested tasks.
+
+### FINAL: Docker & Hosting (Owner: Burak)
+*Goal: Containerize the tested backend and deploy both backend and frontend to production.*
+
+- [ ] **Containerize Python Backend with Docker (`Target: Infra`):** Create a lightweight `Dockerfile` (based on `python:3.12-slim`, `--no-cache-dir`, non-root user), a `.dockerignore`, and a `docker-compose.yml` running pending SQL migrations (`make migration` / migration CLI) against the **persistent Docker volume** before starting `uvicorn` with `--workers 1`, `.env` config, and `/health` check.
+- [ ] **Deploy Dockerized Backend on 1GB RAM Server (`Target: Infra`):** Deploy the Dockerized backend on the 1GB RAM server and verify low RAM/disk usage and persistent SQLite data across container restarts.
+- [ ] **Host Frontend on Vercel & Verify Live Auth (`Target: Infra`):** Host the responsive frontend on Vercel with a free `.vercel.app` domain, verify cross-origin `X-Demo-Session` and JWT auth on desktop and mobile Safari/Chrome, and add the live demo link + screenshots to `README.md`.
