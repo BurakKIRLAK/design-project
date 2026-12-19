@@ -131,12 +131,12 @@
 ### Phase 2 (Enhancements)
 *Goal: Deliver atomic batch layout and full store cloning workflows on top of core persistence.*
 
-- [ ] **Atomic Batch Layout & Transactional Store Clone Endpoints (`Target: Backend`):** Build an atomic batch layout endpoint (`PATCH /api/v1/stores/{id}/shelves/batch-layout`) and a transactional store clone endpoint (`POST /api/v1/stores/{id}/clone` with `include_products` flag) under `asyncio.Lock` — *Verify: batch layout validates all bounds, overlaps, and solid fixtures before saving (rolling back cleanly on error), clone preserves `(supermarket_id, barcode)` uniqueness, and each action counts as 1 edit in Demo mode*.
+- [x] **Atomic Batch Layout & Transactional Store Clone Endpoints (`Target: Backend`):** Build an atomic batch layout endpoint (`PATCH /api/v1/stores/{id}/shelves/batch-layout`) and a transactional store clone endpoint (`POST /api/v1/stores/{id}/clone` with `include_products` flag) under `asyncio.Lock` — *Verify: batch layout validates all bounds, overlaps, and solid fixtures before saving (rolling back cleanly on error), clone preserves `(supermarket_id, barcode)` uniqueness, and each action counts as 1 edit in Demo mode*.
 
 ### Tech Debt / Hardening
 *Goal: Verify backward compatibility and transactional safety via automated tests, and prepare synchronized project documentation.*
 
-- [ ] **Phase 7 Unit, Migration & API Test Suite (`Target: Backend`):** Add unit, migration, and API tests covering `003` SQL migration, fixture and door-clearance rules, atomic batch layout rollback on collision/bounds errors, store cloning integrity, and 1-edit demo accounting — *Verify: all existing Phase 1–6 tests and new Phase 7 tests pass cleanly*.
+- [x] **Phase 7 Unit, Migration & API Test Suite (`Target: Backend`):** Add unit, migration, and API tests covering `003` SQL migration, fixture and door-clearance rules, atomic batch layout rollback on collision/bounds errors, store cloning integrity, and 1-edit demo accounting — *Verify: all existing Phase 1–6 tests and new Phase 7 tests pass cleanly*.
 - [ ] **Project Documentation (`README.md`, `ARCHITECTURE.md`) & Roadmap Sync Audit (`Target: Docs`):**
   - Write `README.md` in short, clear B2 English containing only project overview and quick Docker/local setup steps (`make migration`, etc.) with no duplicate architecture text *(add live demo link and screenshots once `FINAL` deploy is complete)*.
   - Run a **Docs & Roadmap Sync Audit** to update `ARCHITECTURE.md` (with `.sql` migration structure, shelf shape/rotation, and product position fields), remove duplicated or outdated notes across `README.md`, `ARCHITECTURE.md`, and `ROADMAP.md`, remove broken file links, and mark `[x]` only on 100% working, tested tasks.

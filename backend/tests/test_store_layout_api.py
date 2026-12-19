@@ -15,7 +15,9 @@ from app.constants import (
     DEMO_MAX_EDITS,
     ERR_CODE_BOUNDARY,
     ERR_CODE_CONFLICT,
+    ERR_CODE_DEMO_LIMIT,
     ERR_CODE_NOT_FOUND,
+    ERR_CODE_VALIDATION,
     HEADER_DEMO_SESSION,
     VALID_FIXTURE_TYPES,
     VALID_SHELF_COLORS,
@@ -310,6 +312,88 @@ class TestPhase7Api(unittest.TestCase):
                 )
                 self.assertEqual(good_batch.status_code, 200)
 
+                oob_batch = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves/batch-layout",
+                    headers=h1,
+                    json={
+                        "shelves": [
+                            {
+                                "shelf_number": 1,
+                                "rect": {"x": 18.5, "y": 1.0, "width": 3.0, "height": 1.5},
+                            }
+                        ]
+                    },
+                )
+                self.assertEqual(oob_batch.status_code, 400)
+                self.assertEqual(oob_batch.json()["code"], ERR_CODE_BOUNDARY)
+
+                shelf_overlap_batch = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves/batch-layout",
+                    headers=h1,
+                    json={
+                        "shelves": [
+                            {
+                                "shelf_number": 1,
+                                "rect": {"x": 10.0, "y": 11.5, "width": 2.0, "height": 1.0},
+                            }
+                        ]
+                    },
+                )
+                self.assertEqual(shelf_overlap_batch.status_code, 409)
+                self.assertEqual(shelf_overlap_batch.json()["code"], ERR_CODE_CONFLICT)
+
+                empty_batch = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves/batch-layout",
+                    headers=h1,
+                    json={"shelves": []},
+                )
+                self.assertEqual(empty_batch.status_code, 422)
+                self.assertEqual(empty_batch.json()["code"], ERR_CODE_VALIDATION)
+
+                missing_shelf_batch = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves/batch-layout",
+                    headers=h1,
+                    json={
+                        "shelves": [
+                            {
+                                "shelf_number": 999,
+                                "rect": {"x": 1.0, "y": 4.0, "width": 2.0, "height": 1.0},
+                            }
+                        ]
+                    },
+                )
+                self.assertEqual(missing_shelf_batch.status_code, 404)
+                self.assertEqual(missing_shelf_batch.json()["code"], ERR_CODE_NOT_FOUND)
+
+                warn_batch = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves/batch-layout",
+                    headers=h1,
+                    json={
+                        "shelves": [
+                            {
+                                "shelf_number": 3,
+                                "rect": {"x": 10.5, "y": 12.0, "width": 2.0, "height": 1.0},
+                            }
+                        ]
+                    },
+                )
+                self.assertEqual(warn_batch.status_code, 200)
+                self.assertEqual(len(warn_batch.json()["warnings"]), 1)
+
+                other_batch = client.patch(
+                    f"{API_V1_PREFIX}/stores/{store_id}/shelves/batch-layout",
+                    headers=h2,
+                    json={
+                        "shelves": [
+                            {
+                                "shelf_number": 1,
+                                "rect": {"x": 5.0, "y": 1.0, "width": 3.0, "height": 1.5},
+                            }
+                        ]
+                    },
+                )
+                self.assertEqual(other_batch.status_code, 404)
+
                 # Clone with and without products.
                 clone_full = client.post(
                     f"{API_V1_PREFIX}/stores/{store_id}/clone",
@@ -333,6 +417,27 @@ class TestPhase7Api(unittest.TestCase):
                     },
                 )
                 self.assertEqual(clone_layout.status_code, 201)
+                clone_full_id = clone_full.json()["supermarket_id"]
+                dup_clone_prod = client.post(
+                    f"{API_V1_PREFIX}/stores/{clone_full_id}/products",
+                    headers=h1,
+                    json={
+                        "name": "Duplicate In Clone",
+                        "barcode": "8690123456789",
+                        "expiration_date": "2027-07-01",
+                        "shelf_number": 2,
+                    },
+                )
+                self.assertEqual(dup_clone_prod.status_code, 409)
+                self.assertEqual(dup_clone_prod.json()["code"], ERR_CODE_CONFLICT)
+
+                other_clone = client.post(
+                    f"{API_V1_PREFIX}/stores/{store_id}/clone",
+                    headers=h2,
+                    json={"name": "Unauthorized Clone", "location": "Izmir"},
+                )
+                self.assertEqual(other_clone.status_code, 404)
+
                 layout_prods = [p for sh in clone_layout.json()["shelves"] for p in sh["products"]]
                 self.assertEqual(len(layout_prods), 0)
 
@@ -503,3 +608,42 @@ class TestPhase7Api(unittest.TestCase):
                     fix_del.json()["demo_status"]["remaining_edits"],
                     DEMO_MAX_EDITS - 7,
                 )
+
+                for idx in range(DEMO_MAX_EDITS - 7):
+                    step_resp = client.patch(
+                        f"{API_V1_PREFIX}/stores/demo-central/shelves/batch-layout",
+                        headers=headers,
+                        json={
+                            "shelves": [
+                                {
+                                    "shelf_number": 1,
+                                    "rect": {"x": 1.5, "y": 1.0, "width": 4.0, "height": 1.5},
+                                    "rotation": 0 if idx % 2 == 0 else 180,
+                                }
+                            ]
+                        },
+                    )
+                    self.assertEqual(step_resp.status_code, 200)
+
+                limit_batch = client.patch(
+                    f"{API_V1_PREFIX}/stores/demo-central/shelves/batch-layout",
+                    headers=headers,
+                    json={
+                        "shelves": [
+                            {
+                                "shelf_number": 1,
+                                "rect": {"x": 1.0, "y": 1.0, "width": 4.0, "height": 1.5},
+                            }
+                        ]
+                    },
+                )
+                self.assertEqual(limit_batch.status_code, 429)
+                self.assertEqual(limit_batch.json()["code"], ERR_CODE_DEMO_LIMIT)
+
+                limit_clone = client.post(
+                    f"{API_V1_PREFIX}/stores/demo-central/clone",
+                    headers=headers,
+                    json={"name": "Blocked Clone", "location": "Izmir"},
+                )
+                self.assertEqual(limit_clone.status_code, 429)
+                self.assertEqual(limit_clone.json()["code"], ERR_CODE_DEMO_LIMIT)

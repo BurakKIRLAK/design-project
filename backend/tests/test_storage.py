@@ -365,3 +365,83 @@ class TestAsyncSQLiteStorage(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await tpl_repo.list_by_owner(owner.user_id), [])
         finally:
             await db.close()
+
+    async def test_upgrade_from_002_to_003_and_clone_transaction_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = str(Path(tmp_dir) / "v2.db")
+            sql_001 = (MIGRATIONS_DIR / "001_initial_schema.sql").read_text(encoding="utf-8")
+            sql_002 = (MIGRATIONS_DIR / "002_shelf_shapes_and_product_positions.sql").read_text(
+                encoding="utf-8"
+            )
+            with sqlite3.connect(db_path) as raw_conn:
+                raw_conn.executescript(sql_001)
+                raw_conn.executescript(sql_002)
+                raw_conn.execute(
+                    "CREATE TABLE schema_migrations ("
+                    "version INTEGER PRIMARY KEY, filename TEXT NOT NULL UNIQUE, "
+                    "checksum TEXT NOT NULL, applied_at TEXT NOT NULL)"
+                )
+                raw_conn.execute(
+                    "INSERT INTO schema_migrations VALUES (1, ?, ?, '2026-01-01')",
+                    ("001_initial_schema.sql", compute_sql_checksum(sql_001)),
+                )
+                raw_conn.execute(
+                    "INSERT INTO schema_migrations VALUES (2, ?, ?, '2026-01-01')",
+                    (
+                        "002_shelf_shapes_and_product_positions.sql",
+                        compute_sql_checksum(sql_002),
+                    ),
+                )
+                raw_conn.execute(
+                    "INSERT INTO users VALUES "
+                    "('u1', 'mgr_v2', '$2b$12$hash', 'manager', '2026-01-01')"
+                )
+                raw_conn.execute(
+                    "INSERT INTO supermarkets VALUES "
+                    "('s1', 'u1', 'Store V2', 'Bursa', 12.0, 10.0, '2026-01-01')"
+                )
+                raw_conn.execute(
+                    "INSERT INTO shelves VALUES "
+                    "('s1', 1, 'Drinks', 1.0, 1.0, 3.0, 1.5, 'capsule', 90)"
+                )
+                raw_conn.execute(
+                    "INSERT INTO products VALUES "
+                    "('p1', 's1', 1, 'Juice', '8690111222333', '2027-05-01', 0.2, 0.8)"
+                )
+                raw_conn.commit()
+
+            db = DatabaseManager(db_path)
+            await db.initialize()
+            try:
+                applied = await get_applied_migrations(db)
+                self.assertEqual(sorted(applied.keys()), [1, 2, 3])
+
+                repo = StoreRepository(db)
+                store = await repo.get_by_id("s1", "u1")
+                assert store is not None
+                shelf = store.get_shelf(1)
+                self.assertEqual(shelf.shape, "capsule")
+                self.assertEqual(shelf.rotation, 90)
+                self.assertEqual(shelf.shelf_type, "standard")
+                self.assertEqual(shelf.color, "emerald")
+                self.assertEqual(shelf.icon, "box")
+                prod = store.find_product_by_id("p1")
+                self.assertEqual(prod.pos_x, 0.2)
+                self.assertEqual(prod.pos_y, 0.8)
+
+                async with db.connection() as conn:
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        await conn.execute(
+                            "UPDATE shelves SET color = 'yellow' "
+                            "WHERE supermarket_id = 's1' AND shelf_number = 1"
+                        )
+
+                dup_store = make_supermarket(supermarket_id="s1")
+                dup_store.add_shelf(make_shelf(2, FloorRect(5.0, 1.0, 2.0, 1.0)))
+                with self.assertRaises(sqlite3.IntegrityError):
+                    await repo.clone_supermarket(dup_store, "u1")
+                after_fail = await repo.get_by_id("s1", "u1")
+                assert after_fail is not None
+                self.assertEqual(len(after_fail.shelves), 1)
+            finally:
+                await db.close()

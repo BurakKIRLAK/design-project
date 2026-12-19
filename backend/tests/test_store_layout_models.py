@@ -16,6 +16,7 @@ from app.constants import (
 )
 from app.exceptions import (
     BoundaryError,
+    DuplicateBarcodeError,
     DuplicateFixtureError,
     ItemNotFoundError,
     OverlapError,
@@ -179,6 +180,17 @@ class TestPhase7Models(unittest.TestCase):
             )
         self.assertEqual(store.get_shelf(1).x, 4.0)
 
+        store.add_shelf(make_shelf(3, FloorRect(7.0, 1.0, 2.0, 1.5)))
+        with self.assertRaises(OverlapError):
+            store.apply_batch_shelf_layout(
+                [
+                    ShelfLayoutItemSpec(1, FloorRect(4.0, 3.0, 2.0, 1.5), rotation=270),
+                    ShelfLayoutItemSpec(2, FloorRect(6.5, 1.0, 2.0, 1.5)),
+                ]
+            )
+        self.assertEqual(store.get_shelf(1).y, 1.0)
+        self.assertEqual(store.get_shelf(1).rotation, 90)
+
         with self.assertRaises(ValidationError):
             store.apply_batch_shelf_layout(
                 [
@@ -222,6 +234,12 @@ class TestPhase7Models(unittest.TestCase):
         self.assertEqual(len(full_clone.get_all_products()), 1)
         self.assertNotEqual(full_clone.get_all_products()[0].product_id, "p1")
         self.assertEqual(full_clone.get_all_products()[0].barcode, "8690123456789")
+
+        with self.assertRaises(DuplicateBarcodeError):
+            full_clone.add_product(make_product("p-dup", barcode="8690123456789", shelf_number=1))
+        cloned_prod = full_clone.get_all_products()[0]
+        full_clone.remove_product(cloned_prod.product_id)
+        self.assertTrue(store.has_barcode("8690123456789"))
 
         layout_clone = store.clone_for_store("copy-layout", "Layout Only", "Bursa", False, _gen_id)
         self.assertEqual(len(layout_clone.shelves), 1)
