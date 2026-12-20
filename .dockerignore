@@ -14,8 +14,10 @@ data/
 logs/
 exports/
 docs/
-frontend/
+frontend/vercel.json
+frontend/.gitkeep
 backend/tests/
+debug_context.txt
 AGENTS.md
 ARCHITECTURE.md
 Makefile

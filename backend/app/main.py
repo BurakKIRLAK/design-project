@@ -6,9 +6,12 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.constants import (
     APP_VERSION,
@@ -95,6 +98,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(demo_router)
     application.include_router(stores_router)
     application.include_router(templates_router)
+
+    frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
+    index_file = frontend_dir / "index.html"
+    if index_file.is_file():
+        css_dir = frontend_dir / "css"
+        js_dir = frontend_dir / "js"
+        if css_dir.is_dir():
+            application.mount("/css", StaticFiles(directory=str(css_dir)), name="frontend-css")
+        if js_dir.is_dir():
+            application.mount("/js", StaticFiles(directory=str(js_dir)), name="frontend-js")
+
+        no_cache_headers = {"Cache-Control": "no-cache, must-revalidate"}
+
+        @application.get("/", include_in_schema=False)
+        @application.get("/index.html", include_in_schema=False)
+        async def serve_frontend_index() -> FileResponse:
+            return FileResponse(index_file, headers=no_cache_headers)
 
     return application
 

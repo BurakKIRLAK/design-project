@@ -1,22 +1,23 @@
 /** Shared frontend constants, themes, and server config cache. */
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
+const LOCAL_DEV_FRONTEND_PORTS = new Set(["3000", "5500"]);
 const LOCAL_API_PORT = 8000;
-// Replace with your live Cloudflare Tunnel HTTPS URL before Vercel deploy.
-const PRODUCTION_API_BASE_URL = "https://api.supermarket-catalog.example.com";
 
-/** Detect backend base URL from host or meta override. */
+/** Detect backend base URL from meta override, local dev port, or same-origin. */
 export function resolveApiBaseUrl() {
-  const { hostname, protocol } = window.location;
-  if (LOCAL_HOSTS.has(hostname)) {
-    const safeProtocol = protocol === "https:" ? "https:" : "http:";
-    return `${safeProtocol}//${hostname}:${LOCAL_API_PORT}`;
-  }
   const metaEl =
     typeof document !== "undefined" ? document.querySelector("meta[name='api-base-url']") : null;
   const metaUrl = metaEl ? metaEl.getAttribute("content")?.trim() || "" : "";
-  const rawUrl = metaUrl || PRODUCTION_API_BASE_URL;
-  return rawUrl.replace(/\/+$/, "");
+  if (metaUrl) {
+    return metaUrl.replace(/\/+$/, "");
+  }
+  const { hostname, port, protocol } = window.location;
+  if (LOCAL_HOSTS.has(hostname) && LOCAL_DEV_FRONTEND_PORTS.has(port)) {
+    const safeProtocol = protocol === "https:" ? "https:" : "http:";
+    return `${safeProtocol}//${hostname}:${LOCAL_API_PORT}`;
+  }
+  return "";
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();

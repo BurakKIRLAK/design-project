@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir -r backend/requirements.txt
 
 COPY --chown=appuser:appgroup backend/app ./backend/app
 COPY --chown=appuser:appgroup backend/sql ./backend/sql
+COPY --chown=appuser:appgroup frontend ./frontend
 
 USER appuser
 
