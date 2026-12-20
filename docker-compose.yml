@@ -13,7 +13,7 @@ services:
       LOG_FILE_PATH: /app/logs/backend.log
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,172.16.0.0/12}
     ports:
-      - "127.0.0.1:${APP_PORT:-8096}:8000"
+      - "127.0.0.1:${APP_PORT:-8097}:8000"
     volumes:
       - supermarket_data:/app/data
       - supermarket_logs:/app/logs
